@@ -568,6 +568,7 @@ export type Request =
   | { method: "upload"; params: { name: string; data: string } }
   | { method: "read_file"; params: { path: string } }
   | { method: "read_picture"; params: { path: string } }
+  | { method: "read_pdf"; params: { path: string; from: number } }
   | { method: "git_diff"; params: { path: string } }
   | { method: "transcript"; params: { session: SessionId; from?: number | null } };
 
@@ -655,6 +656,7 @@ export type Reply =
   | { kind: "file"; text: string | null; size: number; truncated: boolean }
   | { kind: "diff"; diff: string; truncated: boolean }
   | { kind: "picture"; mime: string; data: string; size: number }
+  | { kind: "pdf"; data: string; size: number }
   | {
       kind: "transcript";
       conversation: string | null;

@@ -740,6 +740,14 @@ pub enum Request {
     ReadPicture {
         path: PathBuf,
     },
+    /// A PDF file, to show it on a phone: `PDF_PART` bytes at most from `from` on.
+    /// Asked again from where the last part ended, until `size` is reached (at most
+    /// `PDF_READ_MAX`): terminal output still gets through in between.
+    ReadPdf {
+        path: PathBuf,
+        #[serde(default)]
+        from: u64,
+    },
     /// The uncommitted changes of one file as a unified diff (against `HEAD`;
     /// an untracked file shows whole).
     GitDiff {
@@ -758,6 +766,10 @@ pub enum Request {
 pub const FILE_READ_MAX: u64 = 1024 * 1024;
 /// The largest picture `ReadPicture` sends (its base64 fits in one frame).
 pub const PICTURE_READ_MAX: u64 = 10 * 1024 * 1024;
+/// The most one `ReadPdf` reply carries.
+pub const PDF_PART: u64 = 1024 * 1024;
+/// The largest PDF `ReadPdf` sends.
+pub const PDF_READ_MAX: u64 = 50 * 1024 * 1024;
 
 /// One entry of a conversation, as `Request::Transcript` sends it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -944,6 +956,8 @@ pub enum Reply {
     Diff { diff: String, truncated: bool },
     /// `data`: the file's bytes in base64; `mime`: `image/png`…
     Picture { mime: String, data: String, size: u64 },
+    /// `data`: this part's bytes in base64; `size`: the whole file's.
+    Pdf { data: String, size: u64 },
     /// `reset`: replace what you have (first read, or the transcript changed);
     /// else `items` follow the earlier ones. `next`: pass it as `from` to continue.
     /// `earlier`: older entries were left out. `conversation`: claude's id, `None`

@@ -2,10 +2,10 @@
 //! changes, a file's text and its diff. Read-only.
 
 use crate::worktrees::git;
-use pastre_protocol::{DirEntry, FileChange, FILE_READ_MAX, PICTURE_READ_MAX};
+use pastre_protocol::{DirEntry, FileChange, FILE_READ_MAX, PDF_PART, PDF_READ_MAX, PICTURE_READ_MAX};
 use anyhow::{Context, Result};
 use std::{
-    io::{Read, Write},
+    io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     process::Stdio,
 };
@@ -174,6 +174,27 @@ pub fn read_picture(path: &Path) -> Result<(&'static str, Vec<u8>)> {
     Ok(("image/svg+xml", bytes))
 }
 
+/// A part of a PDF file, from byte `from` on, and the whole file's size.
+pub fn read_pdf(path: &Path, from: u64) -> Result<(Vec<u8>, u64)> {
+    let mut file = std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    let meta = file.metadata()?;
+    anyhow::ensure!(meta.is_file(), "{} is not a file", path.display());
+    let size = meta.len();
+    anyhow::ensure!(
+        size <= PDF_READ_MAX,
+        "this PDF is too big to show here ({} MB, {} MB at most)",
+        size.div_ceil(1024 * 1024),
+        PDF_READ_MAX / (1024 * 1024)
+    );
+    file.seek(SeekFrom::Start(from))?;
+    let mut bytes = Vec::new();
+    file.take(PDF_PART).read_to_end(&mut bytes)?;
+    // Some writers put a few bytes before the header: readers look for it in the first 1024.
+    let header = &bytes[..bytes.len().min(1024)];
+    anyhow::ensure!(from > 0 || header.windows(5).any(|w| w == b"%PDF-"), "not a PDF file");
+    Ok((bytes, size))
+}
+
 /// The uncommitted changes of `path` (a file) as a unified diff against `HEAD`,
 /// staged and not; an untracked file shows as all added. Empty when unchanged.
 pub fn file_diff(path: &Path) -> Result<(String, bool)> {
@@ -326,5 +347,25 @@ mod tests {
         std::fs::write(&text, "just text").unwrap();
         assert!(read_picture(&text).unwrap_err().to_string().contains("not a picture"));
         assert!(read_picture(dir.path()).is_err());
+    }
+
+    #[test]
+    fn reads_a_pdf_in_parts() {
+        let dir = tempfile::tempdir().unwrap();
+        let pdf = dir.path().join("a.pdf");
+        let mut content = b"%PDF-1.7\n".to_vec();
+        content.resize(PDF_PART as usize + 10, b'x');
+        std::fs::write(&pdf, &content).unwrap();
+        let (mut got, size) = read_pdf(&pdf, 0).unwrap();
+        assert_eq!((got.len() as u64, size), (PDF_PART, PDF_PART + 10));
+        got.extend(read_pdf(&pdf, PDF_PART).unwrap().0);
+        assert_eq!(got, content);
+        assert_eq!(read_pdf(&pdf, size).unwrap(), (Vec::new(), size));
+
+        std::fs::write(&pdf, "just text").unwrap();
+        assert!(read_pdf(&pdf, 0).unwrap_err().to_string().contains("not a PDF"));
+        std::fs::File::create(&pdf).unwrap().set_len(PDF_READ_MAX + 1).unwrap();
+        assert!(read_pdf(&pdf, 0).unwrap_err().to_string().contains("too big"));
+        assert!(read_pdf(dir.path(), 0).is_err());
     }
 }

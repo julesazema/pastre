@@ -8,6 +8,7 @@ import {
   CornerLeftUp,
   File,
   FileImage,
+  FileText,
   Folder,
   RefreshCw,
 } from "lucide-react";
@@ -17,6 +18,7 @@ import { baseName, tildePath } from "../format";
 import type { DirEntry, SessionFolder, SessionInfo } from "../protocol";
 import { mentionFor, relativeTo } from "../terminals";
 import { badge } from "./FilesPanel";
+import { PdfBody } from "./MobilePdf";
 
 function errorText(e: unknown): string {
   return String(e).replace(/^Error: /, "");
@@ -31,8 +33,14 @@ export function isPicture(path: string): boolean {
   return /\.(png|jpe?g|gif|webp|avif|bmp|ico|svg)$/i.test(path);
 }
 
+/** Files shown as PDF pages (by name; the daemon checks the content). */
+function isPdf(path: string): boolean {
+  return /\.pdf$/i.test(path);
+}
+
 function FileIcon({ path }: { path: string }) {
-  return isPicture(path) ? <FileImage size={15} className="muted" /> : <File size={15} className="muted" />;
+  const Icon = isPicture(path) ? FileImage : isPdf(path) ? FileText : File;
+  return <Icon size={15} className="muted" />;
 }
 
 function join(dir: string, name: string): string {
@@ -283,8 +291,9 @@ export function FileView({
 }) {
   const close = useBackLayer("file", onClose);
   const picture = isPicture(path);
-  // A picture's diff says only that its bytes changed: the picture comes first.
-  const [mode, setMode] = useState<"diff" | "text">(changed && !picture ? "diff" : "text");
+  const pdf = isPdf(path);
+  // Their diff says only that their bytes changed: the picture or the pages come first.
+  const [mode, setMode] = useState<"diff" | "text">(changed && !picture && !pdf ? "diff" : "text");
   const [diff, setDiff] = useState<{ diff: string; truncated: boolean } | { error: string } | null>(null);
   const [file, setFile] = useState<{ text: string | null; size: number; truncated: boolean } | { error: string } | null>(
     null,
@@ -296,12 +305,12 @@ export function FileView({
         .then(setDiff)
         .catch((e) => setDiff({ error: errorText(e) }));
     }
-    if (mode === "text" && file === null && !picture) {
+    if (mode === "text" && file === null && !picture && !pdf) {
       readFile(path)
         .then(setFile)
         .catch((e) => setFile({ error: errorText(e) }));
     }
-  }, [mode, path, diff, file, picture]);
+  }, [mode, path, diff, file, picture, pdf]);
 
   const rel = relativeTo(info.cwd, path) ?? path;
 
@@ -326,12 +335,12 @@ export function FileView({
           Changes
         </button>
         <button role="tab" aria-selected={mode === "text"} className={mode === "text" ? "on" : ""} onClick={() => setMode("text")}>
-          {picture ? "Picture" : "File"}
+          {picture ? "Picture" : pdf ? "PDF" : "File"}
         </button>
       </div>
       <main className="m-code-scroll">
         {mode === "diff" && <DiffBody diff={diff} />}
-        {mode === "text" && (picture ? <PictureBody path={path} /> : <TextBody file={file} />)}
+        {mode === "text" && (picture ? <PictureBody path={path} /> : pdf ? <PdfBody path={path} /> : <TextBody file={file} />)}
       </main>
     </div>
   );

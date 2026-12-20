@@ -273,6 +273,7 @@ fn is_slow(request: &Request) -> bool {
         | Request::Upload { .. }
         | Request::ReadFile { .. }
         | Request::ReadPicture { .. }
+        | Request::ReadPdf { .. }
         | Request::GitDiff { .. }
         | Request::Transcript { .. } => true,
         _ => false,
@@ -422,6 +423,11 @@ fn dispatch(hub: &Arc<Hub>, request: Request) -> Result<Reply> {
             use base64ct::{Base64, Encoding};
             let (mime, bytes) = files::read_picture(&path)?;
             Reply::Picture { mime: mime.into(), data: Base64::encode_string(&bytes), size: bytes.len() as u64 }
+        }
+        Request::ReadPdf { path, from } => {
+            use base64ct::{Base64, Encoding};
+            let (bytes, size) = files::read_pdf(&path, from)?;
+            Reply::Pdf { data: Base64::encode_string(&bytes), size }
         }
         Request::GitDiff { path } => {
             let (diff, truncated) = files::file_diff(&path)?;

@@ -871,6 +871,58 @@ button.m-update {
   font-size: 12px;
   text-align: center;
 }
+/* A PDF's pages. Every length follows --zoom, so a zoom keeps its place (MobilePdf.tsx). */
+.m-pdf {
+  --zoom: 1;
+  display: flex;
+  flex-direction: column;
+  gap: calc(8px * var(--zoom));
+  box-sizing: border-box;
+  width: calc(100% * var(--zoom));
+  padding: calc(8px * var(--zoom));
+  touch-action: pan-x pan-y; /* two fingers are ours */
+}
+.m-pdf-page {
+  position: relative;
+  flex-shrink: 0;
+  width: 100%;
+  background: #fff;
+}
+.m-pdf-page > div {
+  position: absolute;
+  inset: 0;
+}
+.m-pdf-page canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none; /* a finger's events stop if what it touched is replaced */
+}
+.m-pdf-page p {
+  position: absolute;
+  inset: 40% 16px auto;
+  margin: 0;
+  color: #555;
+  text-align: center;
+}
+.m-pdf-count {
+  position: sticky;
+  bottom: 12px;
+  left: 0;
+  height: 0;
+  text-align: center;
+  pointer-events: none;
+}
+.m-pdf-count span {
+  position: relative;
+  top: -26px;
+  padding: 4px 10px;
+  border-radius: 12px;
+  background: rgb(0 0 0 / 0.65);
+  color: #fff;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
 .m-select-text {
   margin: 0;
   padding: 10px 12px 24px;

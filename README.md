@@ -85,7 +85,7 @@ On a phone the page is laid out for it: the sessions as an inbox (what needs you
 
 - **Pictures**: the picture button in the input bar (or pasting one) sends a photo or screenshot to the computer, shrunk on the phone first; it goes into the prompt with your message (claude shows it as `[Image #1]`). Pictures are kept a week in `~/.local/state/pastre/uploads/`.
 - **Conversation view** for claude sessions: your messages and claude's answers, formatted, with the tools it used (a tap shows the command, the edit or the result). Switch from a session's header; Settings → Sessions chooses which one opens first.
-- **Files and changes** (session menu): the uncommitted changes, the agent's first, each as a diff, and the session's folder to read any file or see a picture; **@** puts a file in your message.
+- **Files and changes** (session menu): the uncommitted changes, the agent's first, each as a diff, and the session's folder to read any file, see a picture or read a PDF (two fingers or a double tap zoom); **@** puts a file in your message.
 - The terminal scrolls through its history with a finger; **Select text** in the session menu shows it as plain text to copy.
 - **Open a port**: when a session's programs listen on a port (`npm run dev` in a shell, a server an agent started), it shows under the session's header; a tap opens it in Safari at `https://<computer>.<tailnet>.ts.net:<port>`, hot reload included. The address is published with `tailscale serve` while the port stays open, and only browsers that opened it from a paired device get in (a cookie). On the computer, the port shows next to the session in the sidebar and opens `localhost`.
 

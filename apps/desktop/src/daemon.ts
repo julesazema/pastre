@@ -406,6 +406,28 @@ export async function readPicture(path: string): Promise<{ blob: Blob; size: num
   return { blob: new Blob([bytes], { type: reply.mime }), size: reply.size };
 }
 
+/** A PDF file's bytes, asked part by part. `onProgress` gets how much is here (0 to 1);
+ *  aborting `signal` stops asking. */
+export async function readPdf(path: string, signal: AbortSignal, onProgress: (done: number) => void): Promise<Uint8Array> {
+  let bytes: Uint8Array | null = null;
+  let from = 0;
+  do {
+    const reply = await request({ method: "read_pdf", params: { path, from } });
+    signal.throwIfAborted();
+    if (reply.kind === "error") throw new Error(reply.message);
+    if (reply.kind !== "pdf") throw new Error("unexpected reply to read_pdf");
+    const part = Uint8Array.from(atob(reply.data), (c) => c.charCodeAt(0));
+    bytes ??= new Uint8Array(reply.size);
+    // Written again meanwhile (an agent building it): parts of two files don't make one.
+    if (reply.size !== bytes.length || part.length === 0 || from + part.length > bytes.length)
+      throw new Error("the file changed while it was being read: open it again");
+    bytes.set(part, from);
+    from += part.length;
+    onProgress(from / bytes.length);
+  } while (from < bytes.length);
+  return bytes;
+}
+
 /** A file's uncommitted changes, as a unified diff ("" when unchanged). */
 export async function gitDiff(path: string): Promise<{ diff: string; truncated: boolean }> {
   const reply = await request({ method: "git_diff", params: { path } });
