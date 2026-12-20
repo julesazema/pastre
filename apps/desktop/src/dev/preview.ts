@@ -765,8 +765,11 @@ const settings = {
   },
 };
 
+// &calm: no pull request open, no session on the project's GitHub work.
+if (params.has("calm")) Object.assign(ghPages.pulls as object, { pulls: [], total: 0 });
+
 // &github=…: a session working on issue #22.
-if (params.get("github") || params.get("mgithub")) {
+if ((params.get("github") || params.get("mgithub")) && !params.has("calm")) {
   sessions.push(
     session({
       id: "66666666-6666-4666-8666-666666666666",

@@ -34,7 +34,6 @@ import {
   Play,
   RefreshCw,
   RotateCcw,
-  TriangleAlert,
 } from "lucide-react";
 import { launch, lastProfileName, showToast } from "../actions";
 import {
@@ -81,8 +80,8 @@ import { useApp } from "../store";
 import { pasteWhenReady } from "../terminals";
 import { pullBranch, reviewAgainPrompt, reviewBranch, reviewPrompt, workPrompt } from "../githubPrompts";
 import { groupChecks, rerunnable, type CheckStep } from "../githubChecks";
-import { byMilestone, focusIssues, inProgress, type Focus } from "../githubOrder";
-import { isUnread, markPullRead, pullState, recordIssues, recordPulls, useProjectGitHub, useSeenPulls } from "../githubState";
+import { byMilestone, inProgress } from "../githubOrder";
+import { isUnread, markPullRead, recordIssues, recordPulls, useProjectGitHub, useSeenPulls } from "../githubState";
 import { IS_DESKTOP } from "../platform";
 import { plainMarkdown } from "../markdown";
 import { Markdown, MarkdownFiles } from "./Markdown";
@@ -90,13 +89,14 @@ import { Avatar } from "./Avatar";
 import { kept } from "../kept";
 import { Act, Composer, MergeBox, ThreadActions } from "./GitHubActions";
 import { Changes, type ChangeTarget } from "./GitHubChanges";
+import { Overview } from "./GitHubOverview";
 import { GitHubTimeline } from "./GitHubTimeline";
 import { GitHubMark } from "./GitHubMark";
 import "./GitHubView.css";
 
-/** A page of the view: the overview (the issue in progress, what is current, the README)
+/** A page of the view: the overview (what to do, in order: githubOverview.ts)
  * and the others, each what the daemon reads for it. */
-type View = "overview" | GitHubPage;
+export type View = "overview" | GitHubPage;
 
 const PAGES: { id: View; label: string }[] = [
   { id: "overview", label: "Overview" },
@@ -119,11 +119,36 @@ const reads = (view: View): GitHubPage => (view === "overview" ? "issues" : view
 /** The page last shown, by project (kept across restarts). */
 const lastPage = kept<View>("pastre.githubView", ["overview", "issues", "pulls", "roadmap", "actions"]);
 
+/** A page another one shows something of: what was read of it, again when older than five minutes. */
+export function useOtherPage<P extends GitHubPage>(project: string, page: P): Extract<GhPageData, { page: P }> | undefined {
+  const key = `${project}|${page}`;
+  const [, setRead] = useState(0);
+  useEffect(() => {
+    let current = true;
+    const read = () => {
+      if (document.visibilityState !== "visible" || Date.now() - (cache.get(key)?.at ?? 0) < 5 * 60_000) return;
+      github(project, page)
+        .then(({ repo, data }) => {
+          cache.set(key, { repo, data, at: Date.now() });
+          if (current) setRead((n) => n + 1);
+        })
+        .catch(() => {}); // the page itself says so
+    };
+    read();
+    const timer = window.setInterval(read, 60_000);
+    return () => {
+      current = false;
+      window.clearInterval(timer);
+    };
+  }, [project, page, key]);
+  return cache.get(key)?.data as Extract<GhPageData, { page: P }> | undefined;
+}
+
 function errorText(e: unknown): string {
   return String(e).replace(/^Error: /, "");
 }
 
-function browse(url: string) {
+export function browse(url: string) {
   openUrl(url).catch((e) => showToast(errorText(e)));
 }
 
@@ -141,6 +166,8 @@ export function ProjectGitHub({ project, phone = false }: { project: string; pho
   const [error, setError] = useState<string | null>(null);
   const [, setTick] = useState(0);
   const [opened, setOpened] = useState<Opened | null>(null);
+  /** The README in place of the overview. */
+  const [reading, setReading] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const scrolled = useRef(0);
   const links = useSessionLinks(project);
@@ -152,13 +179,20 @@ export function ProjectGitHub({ project, phone = false }: { project: string; pho
     if (root.current) scrolled.current = root.current.scrollTop;
     setOpened(item);
   }, []);
-  const close = useCallback(() => setOpened(null), []);
+  const close = useCallback(() => {
+    setOpened(null);
+    setReading(false);
+  }, []);
+  const openReadme = useCallback(() => {
+    if (root.current) scrolled.current = root.current.scrollTop;
+    setReading(true);
+  }, []);
   // Back where the page was.
   useLayoutEffect(() => {
-    if (!opened && root.current) root.current.scrollTop = scrolled.current;
-  }, [opened]);
+    if (!opened && root.current) root.current.scrollTop = reading ? 0 : scrolled.current;
+  }, [opened, reading]);
   // Another project, another page: nothing stays open.
-  useEffect(() => setOpened(null), [project, page]);
+  useEffect(close, [project, page, close]);
   // Except the issue the view was opened for.
   const asked = useApp((s) => (s.githubIssue?.project === project ? s.githubIssue.number : null));
   useEffect(() => {
@@ -170,6 +204,15 @@ export function ProjectGitHub({ project, phone = false }: { project: string; pho
   const load = useCallback(
     (which: GitHubPage) => {
       setLoading(true);
+      // The overview lists the pull requests too.
+      if (which === "issues")
+        github(project, "pulls")
+          .then(({ repo, data }) => {
+            if (data.page !== "pulls") return;
+            cache.set(`${project}|pulls`, { repo, data, at: Date.now() });
+            recordPulls(project, data.pulls, repo.viewer, data.total);
+          })
+          .catch(() => {}); // the same trouble as the issues, said below
       github(project, which)
         .then(({ repo, data }) => {
           const entry = { repo, data, at: Date.now() };
@@ -283,10 +326,15 @@ export function ProjectGitHub({ project, phone = false }: { project: string; pho
               <Overview
                 issues={data.issues}
                 total={data.total}
+                pulls={watched.pulls}
+                pullsTotal={watched.total ?? 0}
                 repo={repo}
                 links={links}
                 project={project}
-                onAll={() => setPage("issues")}
+                onPage={setPage}
+                reading={reading}
+                onReadme={openReadme}
+                onBack={close}
               />
             )}
             {data?.page === "issues" && repo && page === "issues" && (
@@ -495,7 +543,7 @@ function StartButton({ id, label, title, className, onStart }: {
 }
 
 /** Writes `text` into a running session's prompt (unsent) and shows it. */
-function sendTo(info: SessionInfo, text: string) {
+export function sendTo(info: SessionInfo, text: string) {
   useApp.getState().activate(info.id);
   pasteWhenReady(info.id, text, () => useApp.getState().sessions[info.id]?.status, (d) => sendInput(info.id, d));
 }
@@ -748,7 +796,7 @@ function Pulls({
 
 /** The pull request in progress across the top: its checks, its review and every open comment. */
 /** The button that sends them: short enough for one line. */
-function feedbackLabel(pull: GhPull): string {
+export function feedbackLabel(pull: GhPull): string {
   if (pull.failed_checks.length === 0) return "Send the review comments";
   return pull.open_threads.length === 0 ? "Send the failed checks" : "Send failures & comments";
 }
@@ -888,7 +936,7 @@ function PullBand({
 type Opened = { kind: "issue" | "pull"; number: number };
 
 /** Opens an issue or pull request of the repository in the view (instead of the page). */
-const OpenItem = createContext<(item: Opened) => void>(() => {});
+export const OpenItem = createContext<(item: Opened) => void>(() => {});
 
 /** Opens `url` here when it is an issue or pull request of `repo`, else on GitHub. */
 function useOpenLink(repo: GhRepo) {
@@ -1338,7 +1386,7 @@ function Step({ step: c }: { step: CheckStep }) {
   );
 }
 
-function when(at: string): string {
+export function when(at: string): string {
   return ago(Date.parse(at));
 }
 
@@ -1796,57 +1844,6 @@ function labelStyle(color: string) {
   return { background: `color-mix(in srgb, ${hex} 18%, transparent)`, color: `color-mix(in srgb, ${hex} 60%, var(--text))` };
 }
 
-/** A session's branch for issue `n`: `issue-<n>-…`. */
-const ISSUE_BRANCH = /^issue-(\d+)(?:-|$)/;
-
-interface CurrentWork {
-  number: number;
-  /** None when it is not among the open issues read (closed, or further down). */
-  issue?: GhIssue;
-  session: SessionInfo;
-  /** The pull request of the session's branch. */
-  pull?: GhPull;
-  /** Other issues sessions work on. */
-  others: { number: number; session: SessionInfo }[];
-}
-
-/** The issue the project's sessions work on: the last used session's first. */
-function useCurrentWork(project: string, links: SessionLinks, issues: GhIssue[]): CurrentWork | null {
-  const last = useApp((s) => s.lastInProject[project]);
-  const pulls = useProjectGitHub(project).pulls;
-  return useMemo(() => {
-    const working = [...links.byBranch]
-      .flatMap(([branch, session]) => {
-        const m = ISSUE_BRANCH.exec(branch);
-        return m ? [{ number: Number(m[1]), branch, session }] : [];
-      })
-      .sort((a, b) => byUse(last)(a.session, b.session));
-    const first = working[0];
-    if (!first) return null;
-    return {
-      number: first.number,
-      issue: issues.find((i) => i.number === first.number),
-      session: first.session,
-      pull: pulls?.find((p) => p.branch === first.branch),
-      others: working.slice(1).map(({ number, session }) => ({ number, session })),
-    };
-  }, [links, last, issues, pulls]);
-}
-
-/** The first paragraph of an issue, as plain text. */
-function excerpt(body: string, max = 280): string {
-  const text = body
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/```[\s\S]*?```/g, "")
-    .replace(/^\s*[-*+]\s+\[ \]/gm, "☐")
-    .replace(/^\s*[-*+]\s+\[x\]/gim, "☑")
-    .split(/\n\s*\n/)
-    .map((p) => p.replace(/[#>*_`]/g, "").replace(/\s+/g, " ").trim())
-    .find((p) => p.length > 0);
-  if (!text) return "";
-  return text.length > max ? `${text.slice(0, max).replace(/\s+\S*$/, "")}…` : text;
-}
-
 /** `milestone`: name it (not when the issue shows under its milestone). */
 function IssueMeta({ issue, milestone = true }: { issue: GhIssue; milestone?: boolean }) {
   return (
@@ -1871,68 +1868,8 @@ function IssueMeta({ issue, milestone = true }: { issue: GhIssue; milestone?: bo
   );
 }
 
-/** The issue in progress, as a band across the top. */
-function CurrentIssue({ work, repo }: { work: CurrentWork; repo: GhRepo }) {
-  const { issue, number, session, pull } = work;
-  const open = useContext(OpenItem);
-  const state = pull && pullState(pull);
-  const feedback = pull && (pull.failed_checks.length > 0 || pull.open_threads.length > 0);
-  const summary = issue ? excerpt(issue.body) : "";
-  return (
-    <section className="gh-current" aria-label={`Issue #${number}, in progress`}>
-      <div className="gh-current-main">
-        <span className="gh-current-kicker">
-          <span className="gh-kicker">In progress</span>
-          <SessionChip info={session} />
-        </span>
-        <h2>
-          <CircleDot size={17} className="gh-icon open" />
-          <button className="gh-band-title" onClick={() => open({ kind: "issue", number })} title="Read it here">
-            {issue?.title ?? session.name} <span className="gh-muted">#{number}</span>
-          </button>
-        </h2>
-        {issue && <IssueMeta issue={issue} />}
-        {summary && <p className="gh-current-body">{summary}</p>}
-        {pull && state && (
-          <button className={`gh-current-pull ${state.kind}`} onClick={() => browse(pull.url)} title="Open the pull request">
-            <GitPullRequest size={14} />
-            Pull request #{pull.number} · {state.text}
-            {pull.open_threads.length > 0 &&
-              ` · ${pull.open_threads.length} open comment${pull.open_threads.length > 1 ? "s" : ""}`}
-          </button>
-        )}
-        {work.others.length > 0 && (
-          <span className="gh-muted gh-current-others">
-            Also in progress:{" "}
-            {work.others.map((o, i) => (
-              <span key={o.number}>
-                {i > 0 && ", "}#{o.number} ({o.session.name})
-              </span>
-            ))}
-          </span>
-        )}
-      </div>
-      <div className="gh-current-actions">
-        <button className="primary" onClick={() => useApp.getState().activate(session.id)}>
-          Show the session
-        </button>
-        {pull && feedback && (
-          <button onClick={() => sendTo(session, feedbackFor(pull, repo))} title="Writes them into the session’s prompt, for you to send">
-            {feedbackLabel(pull)}
-          </button>
-        )}
-        <button onClick={() => browse(issue?.url ?? `${repo.url}/issues/${number}`)}>
-          <ExternalLink size={13} />
-          Open on GitHub
-        </button>
-      </div>
-    </section>
-  );
-}
-
-/** The first page: the issue in progress, the other open issues, the README beside them. */
 /** "Dec 17 → Dec 23", from an issue's own dates. */
-function issueDates(issue: Pick<GhIssue, "start" | "end">): string | null {
+export function issueDates(issue: Pick<GhIssue, "start" | "end">): string | null {
   const day = (d: string) => parseDay(d).toLocaleDateString(undefined, { day: "numeric", month: "short" });
   if (!issue.start && !issue.end) return null;
   if (!issue.end) return `from ${day(issue.start!)}`;
@@ -1946,7 +1883,7 @@ function parseDay(day: string): Date {
   return new Date(y, m - 1, d);
 }
 
-function today(): string {
+export function today(): string {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
@@ -1958,15 +1895,12 @@ function IssueRow({
   links,
   project,
   repo,
-  unassigned = false,
 }: {
   issue: GhIssue;
   milestone: boolean;
   links: SessionLinks;
   project: string;
   repo: GhRepo;
-  /** Marked as nobody's. */
-  unassigned?: boolean;
 }) {
   const open = useContext(OpenItem);
   const session = links.forIssue(issue.number);
@@ -1979,112 +1913,11 @@ function IssueRow({
         </button>
         <IssueMeta issue={issue} milestone={milestone} />
       </span>
-      {unassigned && (
-        <span className="gh-unassigned" title="Nobody is assigned to this issue">
-          <TriangleAlert size={12} />
-          <span className="gh-unassigned-text">Not assigned</span>
-        </span>
-      )}
       {session ? (
         <SessionChip info={session} />
       ) : (
         <StartOnIssue issue={issue} repo={repo} project={project} className="gh-start" />
       )}
-    </div>
-  );
-}
-
-const FOCUS_TITLE: Record<Focus, string> = {
-  "now-mine": "In progress, assigned to you",
-  "now-nobody": "In progress, assigned to nobody",
-  now: "In progress",
-  mine: "Assigned to you",
-  nobody: "Assigned to nobody",
-  open: "Open issues",
-};
-
-/** Why these, when they are not the first choice; `dated`: issues here have dates at all. */
-function focusWhy(focus: Focus, dated: boolean): string | null {
-  const notNow = dated ? "Nothing is in progress today (between its start and target dates)" : "Issues here have no start and target dates";
-  switch (focus) {
-    case "now-mine":
-      return null;
-    case "now-nobody":
-      return "Nothing in progress is assigned to you, and nobody is on these: take one, or assign it on GitHub.";
-    case "now":
-      return "Nothing in progress is assigned to you or left to nobody: what the others are on.";
-    case "mine":
-      return `${notNow}: what is yours, the soonest due first.`;
-    case "nobody":
-      return `${notNow}, and nothing is assigned to you: nobody is on these.`;
-    case "open":
-      return `${notNow}, and every issue has someone on it: all of them.`;
-  }
-}
-
-/** The first page: the issue in progress, what is current (see `focusIssues`), the README. */
-function Overview({
-  issues,
-  total,
-  repo,
-  links,
-  project,
-  onAll,
-}: {
-  issues: GhIssue[];
-  total: number;
-  repo: GhRepo;
-  links: SessionLinks;
-  project: string;
-  /** Shows the Issues page. */
-  onAll: () => void;
-}) {
-  const work = useCurrentWork(project, links, issues);
-  const rest = work ? issues.filter((i) => i.number !== work.number) : issues;
-  const focus = focusIssues(rest, repo.viewer, today());
-  const warn = focus?.focus === "now-nobody" || focus?.focus === "nobody";
-  const why = focus && focusWhy(focus.focus, issues.some((i) => i.start || i.end));
-  const milestones = rest.some((i) => i.milestone !== null);
-  return (
-    <div className="gh-split gh-overview">
-      <div className="gh-list">
-        {work && <CurrentIssue work={work} repo={repo} />}
-        {focus ? (
-          <>
-            <h2 className="gh-overview-title">
-              {FOCUS_TITLE[focus.focus]} <span className="gh-muted">{focus.issues.length}</span>
-            </h2>
-            {why &&
-              (warn ? (
-                <p className="gh-focus-why warn">
-                  <TriangleAlert size={14} />
-                  {why}
-                </p>
-              ) : (
-                <p className="gh-focus-why">{why}</p>
-              ))}
-            {focus.issues.map((issue) => (
-              <IssueRow
-                key={issue.number}
-                issue={issue}
-                milestone={milestones}
-                links={links}
-                project={project}
-                repo={repo}
-                unassigned={issue.assignees.length === 0}
-              />
-            ))}
-            {total > focus.issues.length && (
-              <button className="gh-more" onClick={onAll}>
-                All {total} open issues
-              </button>
-            )}
-          </>
-        ) : (
-          !work && <Empty title="No open issues" text="Issues show here, and a session can start from one in a click." />
-        )}
-      </div>
-      <Readme project={project} repo={repo} />
     </div>
   );
 }
@@ -2175,8 +2008,8 @@ type ReadmeFile = { path: string; root: string; text: string } | null;
 /** READMEs read, by project (null: none). */
 const readmes = new Map<string, ReadmeFile>();
 
-/** The README of the project's local checkout, beside the issues. */
-function Readme({ project, repo }: { project: string; repo: GhRepo }) {
+/** The README of the project's local checkout (null: none; undefined: not read yet). */
+export function useReadme(project: string): ReadmeFile | undefined {
   const [readme, setReadme] = useState<ReadmeFile | undefined>(() => readmes.get(project));
   useEffect(() => {
     let current = true;
@@ -2197,8 +2030,10 @@ function Readme({ project, repo }: { project: string; repo: GhRepo }) {
       current = false;
     };
   }, [project]);
-  if (readme === undefined) return <ReadmeSkeleton />;
-  if (readme === null) return null;
+  return readme;
+}
+
+export function Readme({ readme, repo }: { readme: NonNullable<ReadmeFile>; repo: GhRepo }) {
   const open = IS_DESKTOP
     ? (file: string) => openFile(file.startsWith("/") ? file : `${readme.root}/${file.replace(/^\.\//, "").replace(/#.*$/, "")}`).catch((e) => showToast(errorText(e)))
     : null;
@@ -2442,7 +2277,7 @@ function Faces({ logins, faces, size = 18 }: { logins: string[]; faces?: Record<
 
 // ---- actions & releases ---------------------------------------------------
 
-function runState(status: string, conclusion: string | null): { icon: ReactNode; kind: string; word: string } {
+export function runState(status: string, conclusion: string | null): { icon: ReactNode; kind: string; word: string } {
   if (status !== "completed") return { icon: <LoaderCircle size={15} className="spin" />, kind: "pending", word: "running" };
   if (conclusion === "success") return { icon: <CircleCheck size={15} />, kind: "passed", word: "" };
   if (conclusion === "failure" || conclusion === "timed_out" || conclusion === "startup_failure")
@@ -2885,26 +2720,6 @@ function Rows({ n, action }: { n: number; action?: boolean }) {
   );
 }
 
-function ReadmeSkeleton() {
-  return (
-    <aside className="gh-readme gh-skeleton" aria-hidden="true">
-      <div className="gh-readme-head">
-        <Bone width={90} />
-      </div>
-      <div className="gh-skeleton-lines">
-        <Bone width="40%" height={18} />
-        <Bone width="95%" />
-        <Bone width="88%" />
-        <Bone width="60%" />
-        <Bone width="35%" height={16} />
-        <Bone width="100%" height={64} />
-        <Bone width="92%" />
-        <Bone width="70%" />
-      </div>
-    </aside>
-  );
-}
-
 /** The shape of `page`, in grey, until its first answer. */
 function PageSkeleton({ page }: { page: View }) {
   const filters = (
@@ -2926,10 +2741,13 @@ function PageSkeleton({ page }: { page: View }) {
     body = (
       <div className="gh-split gh-overview">
         <div className="gh-list">
-          {filters}
           <Rows n={5} action />
         </div>
-        <ReadmeSkeleton />
+        <aside className="gh-facts gh-skeleton-lines">
+          <Bone width="60%" />
+          <Bone width="80%" />
+          <Bone width="50%" />
+        </aside>
       </div>
     );
   } else if (page === "pulls") {

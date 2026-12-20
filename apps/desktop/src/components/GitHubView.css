@@ -856,9 +856,147 @@ button.gh-check:hover {
   min-height: 36px;
 }
 
-/* Overview: the issue in progress as a band, the other issues below, the README beside. */
+/* Overview: what to do, in order; beside it, how the project stands. */
 .gh-overview .gh-list {
-  flex-basis: 520px;
+  flex-basis: 480px;
+  gap: 22px;
+}
+.gh-work h2 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+.gh-work h2 span {
+  font-weight: 400;
+}
+.gh-work-rows {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  overflow: hidden;
+}
+.gh-work-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 14px;
+}
+.gh-work-row + .gh-work-row {
+  border-top: 1px solid var(--border);
+}
+.gh-work-row .gh-icon {
+  margin-top: 0;
+}
+.gh-work-row .gh-row-main {
+  gap: 3px;
+}
+.gh-work-why {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.gh-work-why .warn {
+  color: var(--waiting);
+}
+.gh-work-why .bad {
+  color: var(--danger);
+}
+.gh-work-why .accent {
+  color: var(--accent);
+}
+.gh-work-why .good {
+  color: var(--idle);
+}
+.gh-clear {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.gh-clear svg {
+  flex: none;
+  color: var(--idle);
+}
+.gh-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+}
+.gh-facts {
+  flex: 1 1 230px;
+  max-width: 300px;
+  min-width: 0;
+}
+.gh-fact {
+  display: block;
+  width: 100%;
+  padding: 11px 0;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: none;
+  text-align: left;
+  line-height: 1.5;
+}
+.gh-fact:first-child {
+  padding-top: 0;
+}
+.gh-fact:hover {
+  border-color: var(--border);
+  background: none;
+}
+.gh-fact:hover strong {
+  color: var(--accent);
+}
+.gh-fact strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 500;
+}
+.gh-fact .gh-muted {
+  display: block;
+  font-size: 12px;
+}
+.gh-fact .gh-late {
+  color: var(--waiting);
+}
+.gh-fact-bar {
+  display: block;
+  height: 5px;
+  margin-top: 7px;
+  border-radius: 99px;
+  background: var(--panel-2);
+  overflow: hidden;
+}
+.gh-fact-bar span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.gh-facts .gh-more {
+  margin-top: 10px;
+}
+.gh-readme-page .gh-readme {
+  max-width: 860px;
+}
+.github-view.phone .gh-facts {
+  max-width: none;
+}
+.github-view.phone .gh-work-row {
+  flex-wrap: wrap;
+}
+.github-view.phone .gh-work-row .gh-row-main {
+  flex-basis: 70%;
+}
+.github-view.phone .gh-work-row > button {
+  flex: 1 1 100%;
+  justify-content: center;
+  min-height: 38px;
 }
 .gh-overview-title {
   margin-top: 8px !important;
@@ -897,35 +1035,6 @@ button.gh-check:hover {
 }
 .gh-current h2 .gh-icon {
   margin-top: 3px;
-}
-.gh-current-body {
-  margin: 0;
-  color: var(--text);
-  line-height: 1.5;
-  opacity: 0.9;
-}
-.gh-current-pull {
-  align-self: flex-start;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 10px;
-  border-radius: 999px;
-  background: var(--panel-2);
-  font-size: 12px;
-}
-.gh-current-pull.bad {
-  color: var(--danger);
-}
-.gh-current-pull.warn,
-.gh-current-pull.pending {
-  color: var(--waiting);
-}
-.gh-current-pull.good {
-  color: var(--idle);
-}
-.gh-current-others {
-  font-size: 12px;
 }
 .gh-current-actions {
   flex: 1 1 200px;
@@ -2071,43 +2180,6 @@ button.gh-tl-cell:hover {
 }
 
 /* Why the overview shows these issues; a warning when nobody is on them. */
-.gh-focus-why {
-  margin: -4px 0 10px;
-  color: var(--muted);
-  font-size: 12.5px;
-}
-.gh-focus-why.warn {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 8px 10px;
-  border: 1px solid color-mix(in srgb, var(--waiting) 40%, transparent);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--waiting) 10%, transparent);
-  color: var(--waiting);
-}
-.gh-focus-why.warn svg {
-  flex: none;
-  margin-top: 1px;
-}
-.gh-unassigned {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--waiting) 14%, transparent);
-  color: var(--waiting);
-  font-size: 11.5px;
-  white-space: nowrap;
-}
-.github-view.phone .gh-unassigned {
-  padding: 3px;
-}
-.github-view.phone .gh-unassigned-text {
-  display: none;
-}
 
 /* What a pull request changes: the files on the left, their changes one below the other. */
 .gh-pr.wide {

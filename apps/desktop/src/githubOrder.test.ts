@@ -1,7 +1,7 @@
 // Run with `npm test`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { assignedTo, byMilestone, focusIssues, inProgress } from "./githubOrder.ts";
+import { assignedTo, byMilestone, inProgress } from "./githubOrder.ts";
 import type { GhIssue } from "./protocol.ts";
 
 function issue(number: number, milestone: string | null, due: string | null = null, n: number | null = null): GhIssue {
@@ -53,30 +53,6 @@ test("in progress: today within its dates, one of them at least", () => {
   assert.equal(inProgress({ start: "2026-12-01T00:00:00Z", end: null }, today), true);
   assert.equal(inProgress({ start: null, end: "2026-12-20" }, today), true);
   assert.equal(inProgress({ start: null, end: null }, today), false);
-});
-
-test("the overview's issues: in progress and yours, else nobody's, else all in progress, else yours, ...", () => {
-  const today = "2026-12-18";
-  const at = (number: number, assignees: string[], start: string | null, end: string | null) =>
-    ({ ...issue(number, null), assignees, start, end }) as GhIssue;
-  const pick = (list: GhIssue[]) => {
-    const f = focusIssues(list, "me", today);
-    return f && [f.focus, f.issues.map((i) => i.number)];
-  };
-  const mineNow = at(1, ["me"], "2026-12-10", "2026-12-24");
-  const mineNowSooner = at(2, ["me", "ann"], "2026-12-15", "2026-12-19");
-  const nobodyNow = at(3, [], "2026-12-17", "2026-12-23");
-  const annNow = at(4, ["ann"], "2026-12-17", "2026-12-20");
-  const mineLater = at(5, ["me"], "2027-01-04", "2027-01-08");
-  const nobodyLater = at(6, [], "2027-01-04", "2027-01-08");
-  const annLater = at(7, ["ann"], null, null);
-  assert.deepEqual(pick([mineNow, mineNowSooner, nobodyNow, annNow, mineLater]), ["now-mine", [2, 1]]);
-  assert.deepEqual(pick([nobodyNow, annNow, mineLater]), ["now-nobody", [3]]);
-  assert.deepEqual(pick([annNow, mineLater, nobodyLater]), ["now", [4]]);
-  assert.deepEqual(pick([mineLater, nobodyLater, annLater]), ["mine", [5]]);
-  assert.deepEqual(pick([nobodyLater, annLater]), ["nobody", [6]]);
-  assert.deepEqual(pick([annLater]), ["open", [7]]);
-  assert.equal(pick([]), null);
 });
 
 test("assigned to someone: the soonest due first, then the oldest", () => {
