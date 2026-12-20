@@ -183,6 +183,9 @@ pub async fn run(cfg: Config, shutdown: impl Future<Output = ()>) -> Result<()> 
     hub.remote.stop();
     hub.shutdown();
     let _ = std::fs::remove_file(&cfg.socket);
-    drop(lock);
+    // Released, not only closed: a process being started at this moment holds a copy of it
+    // until it runs its program, and the next daemon would find it locked.
+    // SAFETY: as above.
+    unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_UN) };
     Ok(())
 }

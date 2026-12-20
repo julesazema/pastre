@@ -35,6 +35,9 @@ impl TestDaemon {
         }));
         let deadline = Instant::now() + Duration::from_secs(5);
         while !socket.exists() {
+            if task.is_finished() {
+                panic!("daemon did not start: {:?}", task.await);
+            }
             assert!(Instant::now() < deadline, "daemon did not start");
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
