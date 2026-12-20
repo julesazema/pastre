@@ -7,7 +7,7 @@
 //! uncommitted or unmerged work without an explicit `force`.
 
 use crate::{fsutil::write_atomic, now_ms, Config};
-use pastre_protocol::{RepoInfo, SessionId, WorktreeAction, WorktreeInfo, WorktreeSpec};
+use pastre_protocol::{RepoInfo, SessionId, WorktreeAction, WorktreeFrom, WorktreeInfo, WorktreePull, WorktreeSpec};
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -25,6 +25,9 @@ pub struct Record {
     /// Pastre created the branch (so deleting the worktree deletes it too).
     pub created_branch: bool,
     pub created_at_ms: u64,
+    /// The pull request it was made from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pull: Option<WorktreePull>,
 }
 
 fn registry_path(cfg: &Config) -> PathBuf {
@@ -106,9 +109,12 @@ pub fn repo_info(path: &Path) -> Result<Option<RepoInfo>> {
 
 /// The web page of the repository's `origin` remote (else its first remote).
 fn remote_web_url(dir: &Path) -> Option<String> {
+    web_url(&run(dir, &["remote", "get-url", &main_remote(dir)?]).ok()?)
+}
+
+fn main_remote(dir: &Path) -> Option<String> {
     let remotes = run(dir, &["remote"]).ok()?;
-    let name = remotes.lines().find(|r| *r == "origin").or_else(|| remotes.lines().next())?;
-    web_url(&run(dir, &["remote", "get-url", name]).ok()?)
+    remotes.lines().find(|r| *r == "origin").or_else(|| remotes.lines().next()).map(str::to_owned)
 }
 
 /// A remote URL as a web page: https, ssh, git and scp-like (`git@host:path`)
@@ -166,9 +172,82 @@ fn folder_name(branch: &str) -> String {
     branch.chars().map(|c| if c == '/' || c.is_whitespace() { '-' } else { c }).collect()
 }
 
-/// Creates the worktree for a new session started in `cwd`. Returns the record and
-/// the folder to start in: the same subfolder of the repository as `cwd`.
-pub fn create(cfg: &Config, cwd: &Path, spec: &WorktreeSpec) -> Result<(Record, PathBuf)> {
+// ---- from GitHub --------------------------------------------------------
+
+/// Where a pull request's last commit is kept.
+fn pull_ref(number: u32) -> String {
+    format!("refs/pastre/pull/{number}")
+}
+
+/// Fetches `refspecs` from the repository's GitHub page, signed in as `gh` is: an ssh
+/// remote may need a key only the user's terminal has.
+fn fetch_refs(dir: &Path, web_url: &str, refspecs: &[String]) -> Result<()> {
+    let helper = format!("credential.https://github.com.helper=!'{}' auth git-credential", crate::github::program().display());
+    let out = git(dir)
+        .args(["-c", &helper, "-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=30"])
+        .args(["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", &format!("{web_url}.git")])
+        .args(refspecs)
+        .output()
+        .context("running git (is it installed?)")?;
+    ensure!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr).trim());
+    Ok(())
+}
+
+/// Reads from GitHub what `create` then starts from. Takes as long as the network: done first,
+/// without holding the worktrees.
+pub fn fetch(cwd: &Path, spec: &WorktreeSpec) -> Result<()> {
+    let Some(from) = &spec.from else { return Ok(()) };
+    let repo = repo_info(cwd)?.ok_or_else(|| anyhow!("{} is not inside a git repository", cwd.display()))?;
+    let url = repo.web_url.filter(|u| u.starts_with("https://github.com/"));
+    let remote = main_remote(cwd);
+    let (Some(url), Some(remote)) = (url, remote) else { bail!("this project's repository is not on GitHub") };
+    let tracked = |branch: &str| format!("+refs/heads/{branch}:refs/remotes/{remote}/{branch}");
+    let base = spec.base.as_deref().map(str::trim).filter(|b| !b.is_empty()).map(tracked);
+    let (number, head) = match from {
+        WorktreeFrom::Base => {
+            if let Some(base) = base {
+                if let Err(e) = fetch_refs(cwd, &url, &[base]) {
+                    tracing::warn!("starting from the local base, GitHub could not be read: {e:#}");
+                }
+            }
+            return Ok(());
+        }
+        WorktreeFrom::Pull { number, fork: false } => (number, tracked(spec.branch.trim())),
+        WorktreeFrom::Pull { number, .. } | WorktreeFrom::Review { number } => (number, pull_head(*number)),
+    };
+    let refspecs: Vec<String> = [Some(head), base].into_iter().flatten().collect();
+    fetch_refs(cwd, &url, &refspecs).with_context(|| format!("could not get pull request #{number} from GitHub"))
+}
+
+fn pull_head(number: u32) -> String {
+    format!("+refs/pull/{number}/head:{}", pull_ref(number))
+}
+
+/// Reads again the pull request under review in the worktree at `path`.
+pub fn fetch_review(cfg: &Config, path: &Path) -> Result<()> {
+    let pull = load(cfg).into_iter().find(|r| r.path == path).and_then(|r| r.pull).filter(|p| p.review);
+    let number = pull.ok_or_else(|| anyhow!("{} holds no pull request under review", path.display()))?.number;
+    let url = repo_info(path)?.and_then(|r| r.web_url).ok_or_else(|| anyhow!("this project's repository is not on GitHub"))?;
+    fetch_refs(path, &url, &[pull_head(number)]).with_context(|| format!("could not get pull request #{number} from GitHub"))
+}
+
+/// Puts the copy at `path` on the pull request's last commit, keeping files changed there.
+fn refresh(path: &Path, number: u32) -> Result<String> {
+    run(path, &["reset", "--quiet", "--keep", &pull_ref(number)])
+        .with_context(|| format!("the review folder {} has changes in the way", path.display()))?;
+    run(path, &["rev-parse", "HEAD"])
+}
+
+/// A worktree for a new session.
+pub struct Made {
+    /// The folder to start in: the same subfolder of the repository as the one asked for.
+    pub start: PathBuf,
+    /// None: the branch was checked out already, its folder is used.
+    pub created: Option<Record>,
+}
+
+/// Creates the worktree for a new session started in `cwd`.
+pub fn create(cfg: &Config, cwd: &Path, spec: &WorktreeSpec) -> Result<Made> {
     let repo = repo_info(cwd)?.ok_or_else(|| anyhow!("{} is not inside a git repository", cwd.display()))?;
     let branch = spec.branch.trim();
     validate_branch(cwd, branch)?;
@@ -177,6 +256,70 @@ pub fn create(cfg: &Config, cwd: &Path, spec: &WorktreeSpec) -> Result<(Record, 
         None => repo.head.clone().ok_or_else(|| anyhow!("the folder is on a detached HEAD; choose a base branch"))?,
     };
     let prefix = run(cwd, &["rev-parse", "--show-prefix"])?;
+    let start_in = |path: &Path| {
+        let sub = path.join(&prefix);
+        if !prefix.is_empty() && sub.is_dir() { sub } else { path.to_path_buf() }
+    };
+
+    // Where a new branch starts, and the branch it follows on GitHub.
+    let exists = |rev: &str| ok(cwd, &["rev-parse", "--verify", "--quiet", &format!("{rev}^{{commit}}")]);
+    let on_remote = |b: &str| main_remote(cwd).map(|r| format!("refs/remotes/{r}/{b}")).filter(|r| exists(r));
+    let (start_point, upstream) = match &spec.from {
+        None => (base.clone(), None),
+        Some(WorktreeFrom::Base) => {
+            // As on GitHub, unless the local one has commits of its own.
+            let remote = on_remote(&base).filter(|r| !exists(&base) || ok(cwd, &["merge-base", "--is-ancestor", &base, r]));
+            (remote.unwrap_or_else(|| base.clone()), None)
+        }
+        Some(WorktreeFrom::Pull { number, fork: false }) => {
+            let head = on_remote(branch).ok_or_else(|| anyhow!("the branch of pull request #{number} was not read"))?;
+            (head.clone(), Some(head))
+        }
+        Some(WorktreeFrom::Pull { number, .. } | WorktreeFrom::Review { number }) => (pull_ref(*number), None),
+    };
+    let base = if exists(&base) { base } else { on_remote(&base).unwrap_or(base) };
+    // Brought to where the pull request is. Work of one's own on its branch stays as it is.
+    let pull_at = |path: &Path| -> Result<Option<WorktreePull>> {
+        Ok(match &spec.from {
+            Some(WorktreeFrom::Pull { number, .. }) => {
+                let _ = run(path, &["merge", "--quiet", "--ff-only", &start_point]);
+                Some(WorktreePull { number: *number, review: false, head: run(path, &["rev-parse", &start_point])? })
+            }
+            Some(WorktreeFrom::Review { number }) => {
+                Some(WorktreePull { number: *number, review: true, head: refresh(path, *number)? })
+            }
+            _ => None,
+        })
+    };
+
+    if spec.from.is_some() {
+        match checkout_of(cwd, branch)? {
+            Some(path) if path.is_dir() => {
+                let path = path.canonicalize().unwrap_or(path);
+                let pull = pull_at(&path)?;
+                let mut records = load(cfg);
+                match records.iter_mut().find(|r| r.path == path) {
+                    Some(r) => r.pull = pull.or(r.pull.take()),
+                    None if path == repo.root => {}
+                    // Made by hand: known from now on, so that its session shows its branch.
+                    None => records.push(Record {
+                        path: path.clone(),
+                        repo: repo.root,
+                        branch: branch.to_string(),
+                        base,
+                        created_branch: false,
+                        created_at_ms: now_ms(),
+                        pull,
+                    }),
+                }
+                store(cfg, &records)?;
+                return Ok(Made { start: start_in(&path), created: None });
+            }
+            // Its folder was deleted by hand.
+            Some(_) => drop(run(cwd, &["worktree", "prune"])?),
+            None => {}
+        }
+    }
 
     let parent = repo.root.parent().ok_or_else(|| anyhow!("repository at the filesystem root"))?;
     let repo_name = repo.root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "repo".into());
@@ -193,11 +336,20 @@ pub fn create(cfg: &Config, cwd: &Path, spec: &WorktreeSpec) -> Result<(Record, 
     let path_str = path.to_string_lossy().into_owned();
     let created_branch = !branch_exists(cwd, branch);
     if created_branch {
-        ensure!(ok(cwd, &["rev-parse", "--verify", "--quiet", &format!("{base}^{{commit}}")]), "base '{base}' not found");
-        run(cwd, &["worktree", "add", "-b", branch, &path_str, &base])?;
+        ensure!(exists(&start_point), "base '{start_point}' not found");
+        let mut args = vec!["worktree", "add"];
+        if spec.from.is_some() {
+            args.push("--no-track"); // a plain `git push` would otherwise aim at the base
+        }
+        args.extend(["-b", branch, &path_str, &start_point]);
+        run(cwd, &args)?;
+        if let Some(upstream) = upstream.as_deref().and_then(|u| u.strip_prefix("refs/remotes/")) {
+            let _ = run(cwd, &["branch", "--quiet", "--set-upstream-to", upstream, branch]);
+        }
     } else {
         run(cwd, &["worktree", "add", &path_str, branch])?;
     }
+    let pull = pull_at(&path)?;
     let record = Record {
         path: path.canonicalize().unwrap_or(path.clone()),
         repo: repo.root,
@@ -205,15 +357,20 @@ pub fn create(cfg: &Config, cwd: &Path, spec: &WorktreeSpec) -> Result<(Record, 
         base,
         created_branch,
         created_at_ms: now_ms(),
+        pull,
     };
     let mut records = load(cfg);
     records.retain(|r| r.path != record.path);
     records.push(record.clone());
     store(cfg, &records)?;
 
-    let sub = record.path.join(&prefix);
-    let start = if !prefix.is_empty() && sub.is_dir() { sub } else { record.path.clone() };
-    Ok((record, start))
+    Ok(Made { start: start_in(&record.path), created: Some(record) })
+}
+
+/// Commits of `branch` found nowhere else: not in the base, on a remote or in a pull request read.
+fn unsaved(r: &Record, branch: &str) -> Result<u32> {
+    let count = run(&r.path, &["rev-list", "--count", branch, "--not", &r.base, "--remotes", "--glob=refs/pastre/*"])?;
+    Ok(count.trim().parse().unwrap_or(0))
 }
 
 fn counts(r: &Record) -> Result<(u32, u32, u32)> {
@@ -246,6 +403,8 @@ pub fn status(r: &Record, sessions: Vec<SessionId>) -> WorktreeInfo {
         changes: counts.0,
         ahead: counts.1,
         behind: counts.2,
+        unsaved: exists.then(|| unsaved(r, "HEAD").ok()).flatten(),
+        pull: r.pull.clone(),
         sessions,
         error,
     }
@@ -316,8 +475,9 @@ fn delete(r: &Record, force: bool) -> Result<String> {
         if changes > 0 {
             lost.push(format!("{changes} uncommitted change(s)"));
         }
-        if ahead > 0 && r.created_branch {
-            lost.push(format!("{ahead} commit(s) not in '{}'", r.base));
+        let commits = if ahead > 0 { unsaved(r, "HEAD").unwrap_or(ahead) } else { 0 };
+        if commits > 0 && r.created_branch {
+            lost.push(format!("{commits} commit(s) not in '{}'", r.base));
         }
         ensure!(force || lost.is_empty(), "the worktree has {}; delete anyway to lose them", lost.join(" and "));
         let path = r.path.to_string_lossy();
@@ -335,6 +495,9 @@ fn delete(r: &Record, force: bool) -> Result<String> {
     if r.created_branch && branch_exists(&r.repo, &r.branch) {
         // Unmerged commits were checked above (or the user forced it).
         run(&r.repo, &["branch", "-D", &r.branch])?;
+        if let Some(pull) = &r.pull {
+            let _ = run(&r.repo, &["update-ref", "-d", &pull_ref(pull.number)]);
+        }
         Ok(format!("deleted the worktree and branch '{}'", r.branch))
     } else {
         Ok("deleted the worktree".into())
@@ -349,13 +512,20 @@ pub fn act(cfg: &Config, path: &Path, action: &WorktreeAction, live: &[SessionId
         .iter()
         .position(|r| r.path == path)
         .ok_or_else(|| anyhow!("{} is not a worktree created by Pastre", path.display()))?;
-    let r = records[i].clone();
-    if !matches!(action, WorktreeAction::Forget) {
+    let mut r = records[i].clone();
+    if !matches!(action, WorktreeAction::Forget | WorktreeAction::Refresh) {
         ensure!(live.is_empty(), "{} session(s) still running in this worktree: stop them first", live.len());
     }
     let (keep, message) = match action {
         WorktreeAction::Forget => (false, "Pastre no longer tracks this worktree; it was left on disk".to_string()),
         WorktreeAction::Delete { force } => (false, delete(&r, *force)?),
+        WorktreeAction::Refresh => {
+            let pull = r.pull.as_mut().filter(|p| p.review).ok_or_else(|| anyhow!("no pull request under review here"))?;
+            pull.head = refresh(&r.path, pull.number)?;
+            records[i] = r.clone();
+            store(cfg, &records)?;
+            (true, "the review folder has the pull request's last commits".to_string())
+        }
         WorktreeAction::Merge { commit_message, delete: then_delete } => {
             let merged = merge(&r, commit_message.as_deref())?;
             if *then_delete {
@@ -397,7 +567,11 @@ mod tests {
     }
 
     fn spec(branch: &str) -> WorktreeSpec {
-        WorktreeSpec { branch: branch.into(), base: None }
+        WorktreeSpec { branch: branch.into(), base: None, from: None }
+    }
+
+    fn create(cfg: &Config, cwd: &Path, spec: &WorktreeSpec) -> Result<(Record, PathBuf)> {
+        super::create(cfg, cwd, spec).map(|m| (m.created.unwrap(), m.start))
     }
 
     #[test]
@@ -529,7 +703,7 @@ mod tests {
     fn base_not_checked_out_is_fast_forwarded() {
         let (_dir, cfg, root) = repo();
         sh(&root, "git branch develop && git checkout -q -b other");
-        let (r, _) = create(&cfg, &root, &WorktreeSpec { branch: "topic".into(), base: Some("develop".into()) }).unwrap();
+        let (r, _) = create(&cfg, &root, &WorktreeSpec { base: Some("develop".into()), ..spec("topic") }).unwrap();
         sh(&r.path, "echo t > t.txt && git add -A && git commit -qm topic");
         let (kept, message) =
             act(&cfg, &r.path, &WorktreeAction::Merge { commit_message: None, delete: false }, &[]).unwrap();
@@ -538,5 +712,99 @@ mod tests {
         assert_eq!(run(&root, &["rev-parse", "develop"]).unwrap(), run(&root, &["rev-parse", "topic"]).unwrap());
         act(&cfg, &r.path, &WorktreeAction::Forget, &[]).unwrap();
         assert!(load(&cfg).is_empty() && r.path.exists());
+    }
+
+    /// `repo()` with a GitHub remote that is a folder: pull request 7 (branch `fix`), then one commit on `main`.
+    fn on_github() -> (tempfile::TempDir, Config, PathBuf, PathBuf) {
+        let (dir, cfg, root) = repo();
+        let hub = dir.path().join("github.git");
+        let hub_url = hub.display();
+        sh(
+            &root,
+            &format!(
+                "git clone -q --bare . {hub_url} && git config url.{hub_url}.insteadOf https://github.com/me/proj.git \
+                 && git remote add origin git@github.com:me/proj.git && git clone -q {hub_url} ../other && cd ../other \
+                 && git config user.name O && git config user.email o@example.com && git config commit.gpgsign false \
+                 && git checkout -q -b fix && echo fixed > a.txt && git commit -qam fix \
+                 && git push -q origin fix fix:refs/pull/7/head \
+                 && git checkout -q main && echo later > later.txt && git add -A && git commit -qm later && git push -q origin main",
+            ),
+        );
+        let other = dir.path().join("other").canonicalize().unwrap();
+        (dir, cfg, root, other)
+    }
+
+    fn start(cfg: &Config, root: &Path, branch: &str, from: WorktreeFrom) -> Result<Made> {
+        let spec = WorktreeSpec { branch: branch.into(), base: Some("main".into()), from: Some(from) };
+        fetch(root, &spec)?;
+        super::create(cfg, root, &spec)
+    }
+
+    #[test]
+    fn a_new_branch_starts_from_github_s_base() {
+        let (dir, cfg, root, _) = on_github();
+        let made = start(&cfg, &root, "issue-1", WorktreeFrom::Base).unwrap();
+        assert!(made.start.join("later.txt").exists(), "main as on GitHub, not as it was here");
+        assert!(!root.join("later.txt").exists(), "the main checkout does not move");
+        assert_eq!(made.created.unwrap().base, "main");
+        // Again: its folder is there already.
+        let again = start(&cfg, &root, "issue-1", WorktreeFrom::Base).unwrap();
+        assert!(again.created.is_none() && again.start == made.start && load(&cfg).len() == 1);
+        // Commits of one's own on the base, or no network: from the local base.
+        sh(&root, "echo mine > mine.txt && git add -A && git commit -qm mine");
+        assert!(start(&cfg, &root, "issue-2", WorktreeFrom::Base).unwrap().start.join("mine.txt").exists());
+        std::fs::remove_dir_all(dir.path().join("github.git")).unwrap();
+        assert!(start(&cfg, &root, "issue-3", WorktreeFrom::Base).is_ok());
+        let err = start(&cfg, &root, "review-7", WorktreeFrom::Review { number: 7 }).err().unwrap();
+        assert!(format!("{err:#}").contains("could not get pull request #7"), "{err:#}");
+    }
+
+    #[test]
+    fn a_pull_request_to_work_on_has_its_branch_up_to_date() {
+        let (_dir, cfg, root, other) = on_github();
+        // An older copy of its branch is here.
+        sh(&root, "git branch fix");
+        let from = WorktreeFrom::Pull { number: 7, fork: false };
+        let made = start(&cfg, &root, "fix", from.clone()).unwrap();
+        let read = |p: &Path| std::fs::read_to_string(p.join("a.txt")).unwrap();
+        assert_eq!(read(&made.start), "fixed\n");
+        let r = made.created.unwrap();
+        assert!(!r.created_branch && r.pull.as_ref().is_some_and(|p| p.number == 7 && !p.review));
+        // It moves, the folder is still there: brought up to date.
+        sh(&other, "git checkout -q fix && echo better > a.txt && git commit -qam better && git push -q origin fix");
+        let again = start(&cfg, &root, "fix", from.clone()).unwrap();
+        assert!(again.created.is_none() && read(&again.start) == "better\n");
+        // Work not pushed: nothing is thrown away.
+        sh(&r.path, "git config user.name T && echo mine > a.txt && git commit -qam mine");
+        assert_eq!(read(&start(&cfg, &root, "fix", from).unwrap().start), "mine\n");
+        assert_eq!(status(&r, vec![]).unsaved, Some(1));
+
+        // From a fork, on a branch of its own; one here for the first time follows GitHub's.
+        let fork = start(&cfg, &root, "pr-7", WorktreeFrom::Pull { number: 7, fork: true }).unwrap();
+        assert_eq!(read(&fork.start), "fixed\n");
+        act(&cfg, &r.path, &WorktreeAction::Delete { force: true }, &[]).unwrap();
+        sh(&root, "git branch -D fix");
+        let made = start(&cfg, &root, "fix", WorktreeFrom::Pull { number: 7, fork: false }).unwrap();
+        assert_eq!(run(&made.start, &["rev-parse", "--abbrev-ref", "@{u}"]).unwrap(), "origin/fix");
+        assert_eq!(status(&made.created.unwrap(), vec![]).unsaved, Some(0), "its commits are on GitHub");
+    }
+
+    #[test]
+    fn a_review_reads_a_copy_then_the_new_commits() {
+        let (_dir, cfg, root, other) = on_github();
+        let made = start(&cfg, &root, "review-7", WorktreeFrom::Review { number: 7 }).unwrap();
+        let r = made.created.unwrap();
+        let head = r.pull.clone().unwrap().head;
+        assert_eq!(head, run(&other, &["rev-parse", "fix"]).unwrap());
+        assert!(run(&r.path, &["rev-parse", "--abbrev-ref", "@{u}"]).is_err(), "a push has nowhere to go");
+        // Rewritten since, while the session runs.
+        sh(&other, "git checkout -q fix && echo again > a.txt && git commit -qa --amend -m again && git push -qf origin fix:refs/pull/7/head");
+        fetch_review(&cfg, &r.path).unwrap();
+        let (kept, _) = act(&cfg, &r.path, &WorktreeAction::Refresh, &[uuid::Uuid::nil()]).unwrap();
+        assert_ne!(kept.unwrap().pull.unwrap().head, head);
+        assert_eq!(std::fs::read_to_string(r.path.join("a.txt")).unwrap(), "again\n");
+        // Nothing of it is only here: deleted without a word.
+        act(&cfg, &r.path, &WorktreeAction::Delete { force: false }, &[]).unwrap();
+        assert!(!branch_exists(&root, "review-7") && run(&root, &["for-each-ref", "refs/pastre"]).unwrap().is_empty());
     }
 }

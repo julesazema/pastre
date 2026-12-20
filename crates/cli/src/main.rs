@@ -304,7 +304,7 @@ async fn run(cmd: Cmd) -> Result<ExitCode> {
             };
             spec.name = name;
             spec.resume = resume;
-            spec.worktree = worktree.map(|branch| WorktreeSpec { branch, base });
+            spec.worktree = worktree.map(|branch| WorktreeSpec { branch, base, from: None });
             if let Ok((cols, rows)) = crossterm::terminal::size() {
                 (spec.cols, spec.rows) = (cols, rows);
             }

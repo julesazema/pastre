@@ -2121,6 +2121,15 @@ button svg {
   font-weight: 600;
 }
 
+.list-main.link-text,
+.list-main.link-text:hover {
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  text-align: left;
+}
+
 /* Conversations */
 .conv-filters {
   display: flex;

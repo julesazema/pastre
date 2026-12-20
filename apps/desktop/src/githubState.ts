@@ -2,10 +2,12 @@
 // read now and then, so a project's GitHub button can light up when something needs
 // the user and a session can show the state of its branch's pull request.
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { create } from "zustand";
 import { github, repoInfo } from "./daemon";
-import type { GhPull, RepoInfo, SessionInfo } from "./protocol";
+import { assignedTo } from "./githubOrder";
+import { pullBranch } from "./githubPrompts";
+import type { GhIssue, GhPull, GhRepo, RepoInfo, SessionInfo } from "./protocol";
 import { useApp } from "./store";
 
 interface ProjectGitHub {
@@ -18,6 +20,8 @@ interface ProjectGitHub {
   viewer?: string;
   /** When the pull requests were read. */
   at?: number;
+  /** The open issues, read for Home and by the GitHub view. */
+  issues?: { repo: GhRepo; list: GhIssue[]; at: number };
 }
 
 export const useGitHub = create<{ projects: Record<string, ProjectGitHub> }>(() => ({ projects: {} }));
@@ -32,6 +36,48 @@ function update(project: string, part: Partial<ProjectGitHub>) {
 /** Pull requests read elsewhere (the GitHub view): kept here too. */
 export function recordPulls(project: string, pulls: GhPull[], viewer: string, total: number) {
   update(project, { pulls, total, viewer, at: Date.now() });
+}
+
+/** Issues read elsewhere (the GitHub view): kept here too. */
+export function recordIssues(project: string, list: GhIssue[], repo: GhRepo) {
+  update(project, { issues: { repo, list, at: Date.now() } });
+}
+
+/** The issues assigned to the user in each of `folders`' projects (several folders may be one project). */
+export function useAssignedIssues(folders: string[]): { project: string; repo: GhRepo; issues: GhIssue[] }[] {
+  const key = [...folders].sort().join("\n");
+  const epoch = useApp((s) => s.epoch);
+  const projects = useGitHub((s) => s.projects);
+  const [roots, setRoots] = useState<string[]>([]);
+  useEffect(() => {
+    let current = true;
+    const read = async () => {
+      if (document.visibilityState !== "visible") return;
+      const repos = await Promise.all(key.split("\n").filter(Boolean).map((f) => repoInfo(f).catch(() => null)));
+      const found = [...new Set(repos.flatMap((r) => (r && isGitHub(r.web_url) ? [r.root] : [])))];
+      if (!current) return;
+      setRoots(found);
+      for (const root of found) {
+        if (Date.now() - (useGitHub.getState().projects[root]?.issues?.at ?? 0) < 60_000) continue;
+        github(root, "issues")
+          .then(({ repo, data }) => data.page === "issues" && recordIssues(root, data.issues, repo))
+          .catch(() => {}); // gh missing or signed out: the GitHub view says so
+      }
+    };
+    void read();
+    const timer = window.setInterval(read, EVERY_MS);
+    window.addEventListener("focus", read);
+    return () => {
+      current = false;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", read);
+    };
+  }, [key, epoch]);
+  return roots.flatMap((project) => {
+    const read = projects[project]?.issues;
+    const issues = read ? assignedTo(read.list, read.repo.viewer) : [];
+    return read && issues.length > 0 ? [{ project, repo: read.repo, issues }] : [];
+  });
 }
 
 /** Pull requests read in Pastre: when, by `project#number` (kept across restarts). */
@@ -137,10 +183,12 @@ export function sessionBranch(info: SessionInfo, repo: RepoInfo | null | undefin
   return info.worktree?.branch ?? repo?.head ?? null;
 }
 
-/** The open pull request of a session's branch. */
+/** The open pull request of a session's branch, or the one it reviews. */
 export function pullOf(info: SessionInfo, p: ProjectGitHub): GhPull | undefined {
+  const from = info.worktree?.pull;
+  if (from) return p.pulls?.find((pull) => pull.number === from.number);
   const branch = sessionBranch(info, p.repo);
-  return branch ? p.pulls?.find((pull) => pull.branch === branch) : undefined;
+  return branch ? p.pulls?.find((pull) => pullBranch(pull) === branch) : undefined;
 }
 
 /** Something on GitHub waits for the user: a review asked of them, or one of
@@ -149,7 +197,7 @@ export function needsAttention(p: ProjectGitHub, sessionBranches: Set<string>): 
   return (p.pulls ?? []).filter((pull) => {
     if (pull.draft) return false;
     if (pull.review_requested) return true;
-    const mine = pull.author === p.viewer || sessionBranches.has(pull.branch);
+    const mine = pull.author === p.viewer || sessionBranches.has(pullBranch(pull));
     return mine && (pull.checks === "failing" || pull.review === "changes_requested");
   });
 }

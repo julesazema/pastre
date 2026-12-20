@@ -1,7 +1,7 @@
 // Run with `npm test`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { byMilestone, focusIssues, inProgress } from "./githubOrder.ts";
+import { assignedTo, byMilestone, focusIssues, inProgress } from "./githubOrder.ts";
 import type { GhIssue } from "./protocol.ts";
 
 function issue(number: number, milestone: string | null, due: string | null = null, n: number | null = null): GhIssue {
@@ -77,4 +77,13 @@ test("the overview's issues: in progress and yours, else nobody's, else all in p
   assert.deepEqual(pick([nobodyLater, annLater]), ["nobody", [6]]);
   assert.deepEqual(pick([annLater]), ["open", [7]]);
   assert.equal(pick([]), null);
+});
+
+test("assigned to someone: the soonest due first, then the oldest", () => {
+  const at = (number: number, assignees: string[], end: string | null) => ({ ...issue(number, null), assignees, end }) as GhIssue;
+  const list = [at(4, ["ann"], "2026-12-20"), at(5, ["me"], null), at(3, ["me"], null), at(1, ["me"], "2026-12-24"), at(2, ["me", "ann"], "2026-12-19")];
+  assert.deepEqual(
+    assignedTo(list, "me").map((i) => i.number),
+    [2, 1, 3, 5],
+  );
 });

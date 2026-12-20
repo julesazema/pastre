@@ -276,7 +276,7 @@ function ghPicture(login: string): string {
 }
 const ghPull = (o: Record<string, unknown>) => ({
   avatars: ghFaces,
-  url: "https://github.com/alex/shop-api/pull/1", author: "alex", draft: false, base: "main", updated_at: ghAgo(12),
+  url: "https://github.com/alex/shop-api/pull/1", author: "alex", fork: false, draft: false, base: "main", updated_at: ghAgo(12),
   additions: 120, deletions: 30, changed_files: 4, comments: 0, checks: "passing", failed_checks: [], pending_checks: 0,
   passed_checks: 3, review: "none", review_requested: false, reviews: [], open_threads: [], ...o,
 });
@@ -712,7 +712,16 @@ function reply(request: { method: string; params?: Record<string, unknown> }): u
     }
     case "agy_hooks":
       return { kind: "integration", installed: true, path: "~/.gemini/config/hooks.json" };
+    case "worktree":
+      return {
+        kind: "worktree",
+        worktree: { ...worktrees[0], pull: { number: 19, review: true, head: "9f0e7b2" } },
+        message: "Preview: up to date",
+      };
     case "create":
+      // What would have been started, for the checks run on this page.
+      (window as unknown as { created?: unknown }).created = request.params;
+      return { kind: "error", message: "Preview: no daemon" };
     case "kill":
     case "remove":
       return { kind: "error", message: "Preview: no daemon" };
@@ -770,6 +779,21 @@ if (params.get("github") || params.get("mgithub")) {
       last_turn_ms: 120_000,
     }),
   );
+  // &reviewing: another one reviews #19, which moved since.
+  if (params.has("reviewing")) {
+    const path = `${HOME}/code/shop-api.worktrees/review-19`;
+    sessions.push(
+      session({
+        id: "77777777-7777-4777-8777-777777777777",
+        name: "Review #19 Docs: the API's error codes",
+        agent: "claude",
+        cwd: path,
+        project: `${HOME}/code/shop-api`,
+        worktree: { path, branch: "review-19", pull: { number: 19, review: true, head: "1111111111aa" } },
+        status: "idle",
+      }),
+    );
+  }
 }
 
 // ?many=1: a busy day, eight tabs.

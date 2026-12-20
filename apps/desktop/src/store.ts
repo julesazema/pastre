@@ -115,6 +115,8 @@ export interface AppState {
   home: boolean;
   /** Project whose GitHub view is shown instead of the terminals (unless Home is). */
   github: string | null;
+  /** The issue to open in that project's GitHub view, once it shows. */
+  githubIssue: { project: string; number: number } | null;
   /** Projects with a GitHub tab in the tab bar. */
   githubTabs: string[];
   sidebarOpen: boolean;
@@ -291,6 +293,7 @@ export const useApp = create<AppState>((set, get) => ({
   filesWidth: Math.min(FILES_WIDTH.max, Math.max(FILES_WIDTH.min, Number(localStorage.getItem(FILES_WIDTH_KEY)) || FILES_WIDTH.initial)),
   home: savedGitHub === null && saved.active === null,
   github: savedGitHub,
+  githubIssue: null,
   githubTabs: savedGitHubTabs,
   sidebarOpen: localStorage.getItem(SIDEBAR_KEY) !== "0",
   collapsedProjects: loadPaths(COLLAPSED_KEY),

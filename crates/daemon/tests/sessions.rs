@@ -584,7 +584,7 @@ async fn session_in_new_worktree_and_close_actions() {
     }
 
     let mut spec = shell(&root.join("sub"), "pwd; echo change > ../agent.txt; sleep 30");
-    spec.worktree = Some(WorktreeSpec { branch: "agent/one".into(), base: None });
+    spec.worktree = Some(WorktreeSpec { branch: "agent/one".into(), base: None, from: None });
     let s = client.create(spec).await.unwrap();
     let wt = s.worktree.clone().expect("session knows its worktree");
     assert_eq!(wt.branch, "agent/one");

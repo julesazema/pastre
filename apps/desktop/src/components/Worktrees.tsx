@@ -12,6 +12,12 @@ function plural(n: number, one: string, many = `${one}s`): string {
 export function worktreeSummary(w: WorktreeInfo): string {
   if (w.error) return w.error;
   const parts: string[] = [];
+  if (w.pull) {
+    parts.push(w.pull.review ? `a copy of pull request #${w.pull.number}` : `pull request #${w.pull.number}`);
+    if (w.changes) parts.push(plural(w.changes, "uncommitted change"));
+    if (w.unsaved) parts.push(`${plural(w.unsaved, "commit")} not on GitHub`);
+    return parts.join(" · ");
+  }
   if (w.changes) parts.push(plural(w.changes, "uncommitted change"));
   if (w.ahead) parts.push(`${plural(w.ahead, "commit")} not in ${w.base}`);
   if (w.behind) parts.push(`${w.behind} behind ${w.base}`);
@@ -109,8 +115,10 @@ export function WorktreeDialog({ path }: { path: string }) {
     : 0;
   const stopping = wt ? wt.sessions.length - running : 0;
   const blocked = !wt || wt.sessions.length > 0 || busy;
-  const nothingToMerge = wt ? wt.changes === 0 && wt.ahead === 0 : true;
-  const loss = wt ? [wt.changes && plural(wt.changes, "change"), wt.ahead && plural(wt.ahead, "commit")].filter(Boolean) : [];
+  // A pull request is merged on GitHub.
+  const nothingToMerge = !wt || !!wt.pull || (wt.changes === 0 && wt.ahead === 0);
+  const unsaved = wt ? (wt.unsaved ?? wt.ahead) : 0;
+  const loss = wt ? [wt.changes && plural(wt.changes, "change"), unsaved && plural(unsaved, "commit")].filter(Boolean) : [];
 
   return (
     <Modal title={title} onClose={close}>
@@ -248,7 +256,7 @@ export function Worktrees() {
                 )}
                 {w.exists && (
                   <button disabled={w.sessions.length > 0} onClick={() => useApp.setState({ worktreeQueue: [w.path] })}>
-                    Merge / delete…
+                    {w.pull ? "Delete…" : "Merge / delete…"}
                   </button>
                 )}
                 {!w.exists && <button onClick={() => forget(w.path)}>Forget</button>}

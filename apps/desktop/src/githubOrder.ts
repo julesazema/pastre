@@ -57,6 +57,17 @@ export function inProgress(issue: Pick<GhIssue, "start" | "end">, today: string)
   return (!start || start <= today) && (!end || today <= end);
 }
 
+/** The target date soonest first (none last), then the oldest. */
+export function byDue(a: GhIssue, b: GhIssue): number {
+  const due = (i: GhIssue) => i.end?.slice(0, 10) ?? "9999";
+  return due(a).localeCompare(due(b)) || a.number - b.number;
+}
+
+/** The issues assigned to `viewer`, the soonest due first. */
+export function assignedTo(issues: GhIssue[], viewer: string): GhIssue[] {
+  return issues.filter((i) => i.assignees.includes(viewer)).sort(byDue);
+}
+
 /** The issues the overview puts forward, the soonest due first, and why those. */
 export function focusIssues(
   issues: GhIssue[],
@@ -76,8 +87,5 @@ export function focusIssues(
   ];
   const found = tiers.find(([, list]) => list.length > 0);
   if (!found) return null;
-  // The target date soonest first (none last), then the oldest.
-  const due = (i: GhIssue) => i.end?.slice(0, 10) ?? "9999";
-  const sorted = [...found[1]].sort((a, b) => due(a).localeCompare(due(b)) || a.number - b.number);
-  return { focus: found[0], issues: sorted };
+  return { focus: found[0], issues: [...found[1]].sort(byDue) };
 }

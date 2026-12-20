@@ -87,6 +87,9 @@ pub struct GhPull {
     /// Its branch, and the one it goes into.
     pub branch: String,
     pub base: String,
+    /// Its branch is in another repository.
+    #[serde(default)]
+    pub fork: bool,
     pub updated_at: String,
     pub additions: u32,
     pub deletions: u32,
@@ -147,6 +150,9 @@ pub struct GhPullDetail {
     pub body: String,
     pub branch: String,
     pub base: String,
+    /// Its branch is in another repository.
+    #[serde(default)]
+    pub fork: bool,
     /// The commit at its tip (empty from an older daemon): its changes are read again when it moves.
     #[serde(default)]
     pub head: String,

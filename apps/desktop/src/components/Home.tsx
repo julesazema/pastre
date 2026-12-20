@@ -8,6 +8,7 @@ import { AGENT_LABEL, profileSpec, type Conversation, type RecentDir, type Sessi
 import { byProject, needsYou, projectOf, stateLine } from "../sessionText";
 import { IS_DESKTOP } from "../platform";
 import { useApp } from "../store";
+import { AssignedIssues } from "./AssignedIssues";
 import { StatusDot } from "./StatusDot";
 import { worktreeSummary } from "./Worktrees";
 
@@ -36,8 +37,9 @@ export function Home() {
   const urgent = ordered
     .filter(needsYou)
     .sort((a, b) => Number(b.status === "waiting") - Number(a.status === "waiting"));
+  const folders = [...new Set([...ordered.map(projectOf), ...recent.slice(0, 6).map((d) => d.path)])];
   const working = ordered.filter((s) => s.status === "working").length;
-  const pendingWorktrees = worktrees.filter((w) => w.exists && w.sessions.length === 0 && (w.changes > 0 || w.ahead > 0));
+  const pendingWorktrees = worktrees.filter((w) => w.exists && w.sessions.length === 0 && (w.changes > 0 || (w.pull ? (w.unsaved ?? 0) : w.ahead) > 0));
   const otherConvs = (convs ?? []).filter((c) => !c.open_in).slice(0, 6);
   // The other sessions, by project as in the sidebar.
   const groups = byProject(tabs, sessions, projectOrder)
@@ -83,6 +85,8 @@ export function Home() {
           </section>
         )}
 
+        <AssignedIssues folders={folders} />
+
         {ordered.length > 0 && (
           <section>
             <h2>Sessions</h2>
@@ -122,7 +126,7 @@ export function Home() {
                     <span className="strong">{w.branch}</span>
                     <span className="muted small"> · {baseName(w.repo)} · {worktreeSummary(w)}</span>
                   </span>
-                  <button onClick={() => useApp.setState({ worktreeQueue: [w.path] })}>Merge / delete…</button>
+                  <button onClick={() => useApp.setState({ worktreeQueue: [w.path] })}>{w.pull ? "Delete…" : "Merge / delete…"}</button>
                 </div>
               ))}
             </div>

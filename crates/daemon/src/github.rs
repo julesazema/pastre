@@ -405,7 +405,7 @@ fn unreleased(root: &Path, tag: &str, branch: &str) -> Option<GhUnreleased> {
 // ---- gh -----------------------------------------------------------------
 
 /// The `gh` program (tests point `PASTRE_GH` at a stand-in).
-fn program() -> PathBuf {
+pub(crate) fn program() -> PathBuf {
     std::env::var_os("PASTRE_GH").map(PathBuf::from).unwrap_or_else(|| "gh".into())
 }
 
@@ -592,7 +592,7 @@ macro_rules! query {
 
 const PULLS: &str = query!(
     "pullRequests(states: OPEN, first: 30, orderBy: {field: UPDATED_AT, direction: DESC}) { totalCount nodes {
-      number title url isDraft headRefName baseRefName updatedAt additions deletions changedFiles
+      number title url isDraft isCrossRepository headRefName baseRefName updatedAt additions deletions changedFiles
       author { login avatarUrl(size: 64) } reviewDecision comments { totalCount }
       reviewRequests(first: 20) { nodes { requestedReviewer { ... on User { login } } } }
       latestReviews(first: 20) { nodes { state author { login avatarUrl(size: 64) } } }
@@ -692,6 +692,8 @@ struct Pull {
     title: String,
     url: String,
     is_draft: bool,
+    #[serde(default)]
+    is_cross_repository: bool,
     head_ref_name: String,
     base_ref_name: String,
     updated_at: String,
@@ -891,6 +893,7 @@ impl Pull {
             draft: self.is_draft,
             branch: self.head_ref_name,
             base: self.base_ref_name,
+            fork: self.is_cross_repository,
             updated_at: self.updated_at,
             additions: self.additions,
             deletions: self.deletions,
@@ -912,7 +915,7 @@ impl Pull {
 const PULL: &str = "query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) {
   viewerPermission viewerDefaultMergeMethod mergeCommitAllowed squashMergeAllowed rebaseMergeAllowed deleteBranchOnMerge
   pullRequest(number: $number) {
-    number title url state isDraft viewerDidAuthor mergeStateStatus body createdAt author { login avatarUrl(size: 64) } headRefName baseRefName headRefOid
+    number title url state isDraft isCrossRepository viewerDidAuthor mergeStateStatus body createdAt author { login avatarUrl(size: 64) } headRefName baseRefName headRefOid
     additions deletions changedFiles mergeable reviewDecision
     allCommits: commits { totalCount }
     labels(first: 20) { nodes { name color } } assignees(first: 10) { nodes { login avatarUrl(size: 64) } }
@@ -988,6 +991,8 @@ struct FullPull {
     url: String,
     state: String,
     is_draft: bool,
+    #[serde(default)]
+    is_cross_repository: bool,
     viewer_did_author: bool,
     merge_state_status: String,
     body: String,
@@ -1221,6 +1226,7 @@ impl FullPull {
             body: shorten(self.body, COMMENT_MAX),
             branch: self.head_ref_name,
             base: self.base_ref_name,
+            fork: self.is_cross_repository,
             head: self.head_ref_oid,
             commits: self.all_commits.total_count,
             additions: self.additions,

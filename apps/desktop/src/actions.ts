@@ -69,8 +69,9 @@ export function toggleHome() {
 }
 
 /** Shows a project's GitHub view, giving it a tab in its tab bar. */
-export function openGitHub(project: string) {
+export function openGitHub(project: string, issue?: number) {
   useApp.setState((s) => ({
+    githubIssue: issue === undefined ? null : { project, number: issue },
     github: project,
     home: false,
     githubTabs: s.githubTabs.includes(project) ? s.githubTabs : [...s.githubTabs, project],
@@ -287,7 +288,8 @@ function stopSessions(infos: SessionInfo[]) {
 
 function worktreeNote(infos: SessionInfo[]): string {
   const branches = [...new Set(infos.flatMap((i) => (i.worktree ? [i.worktree.branch] : [])))];
-  return branches.length ? ` Then you can keep, merge or delete the worktree (${branches.join(", ")}).` : "";
+  const what = infos.every((i) => !i.worktree || i.worktree.pull) ? "keep or delete" : "keep, merge or delete";
+  return branches.length ? ` Then you can ${what} the worktree (${branches.join(", ")}).` : "";
 }
 
 /** Edits a session's name in its tab (or pane header) or in its sidebar row. */

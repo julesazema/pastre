@@ -381,6 +381,25 @@ div.gh-row:hover {
   border-color: var(--accent);
   background: var(--accent-soft);
 }
+/* The second choice beside another start button. */
+.gh-start.quiet {
+  border-color: var(--border);
+  background: none;
+  color: var(--muted);
+}
+.gh-start.quiet:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+.gh-starts {
+  flex: none;
+  align-self: center;
+  display: flex;
+  gap: 6px;
+}
+.gh-starts:empty {
+  display: none;
+}
 .gh-more {
   align-self: flex-start;
   padding: 2px 0;
@@ -820,6 +839,16 @@ button.gh-check:hover {
 }
 .github-view.phone .gh-row {
   flex-wrap: wrap;
+}
+.github-view.phone .gh-row.clickable {
+  flex-wrap: wrap;
+}
+.github-view.phone .gh-starts {
+  flex-basis: 100%;
+}
+.github-view.phone .gh-starts button {
+  flex: 1;
+  justify-content: center;
 }
 .github-view.phone .gh-start,
 .github-view.phone .gh-chip.filter,

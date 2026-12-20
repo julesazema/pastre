@@ -22,6 +22,22 @@ export interface LaunchSpec {
 export interface WorktreeSpec {
   branch: string;
   base?: string | null;
+  /** Read from GitHub first; a worktree that has the branch already is used again. */
+  from?: WorktreeFrom | null;
+}
+
+/** `base`: a branch from the base as it is on GitHub. `pull`: a pull request, to work on it.
+ *  `review`: a copy of one, to read it. */
+export type WorktreeFrom =
+  | { kind: "base" }
+  | { kind: "pull"; number: number; fork: boolean }
+  | { kind: "review"; number: number };
+
+/** The pull request a worktree was made from; `head`: its last commit when it was read. */
+export interface WorktreePull {
+  number: number;
+  review: boolean;
+  head: string;
 }
 
 export interface RepoInfo {
@@ -46,6 +62,9 @@ export interface WorktreeInfo {
   changes: number;
   ahead: number;
   behind: number;
+  /** Commits that are nowhere else, not even on a remote (absent from an older daemon). */
+  unsaved?: number | null;
+  pull?: WorktreePull | null;
   /** Running sessions inside. */
   sessions: SessionId[];
   error: string | null;
@@ -54,7 +73,8 @@ export interface WorktreeInfo {
 export type WorktreeAction =
   | { action: "merge"; commit_message?: string | null; delete?: boolean }
   | { action: "delete"; force?: boolean }
-  | { action: "forget" };
+  | { action: "forget" }
+  | { action: "refresh" };
 
 export interface SessionInfo {
   id: SessionId;
@@ -74,7 +94,7 @@ export interface SessionInfo {
   rows: number;
   spec: LaunchSpec;
   /** The Pastre worktree it runs in. */
-  worktree: { path: string; branch: string } | null;
+  worktree: { path: string; branch: string; pull?: WorktreePull | null } | null;
   /** Git repository main folder, else the session's folder. */
   project: string | null;
   /** What the agent is doing, e.g. "Bash: npm test". */
@@ -178,6 +198,8 @@ export interface GhPull {
   draft: boolean;
   branch: string;
   base: string;
+  /** Its branch is in another repository (absent from an older daemon). */
+  fork?: boolean;
   updated_at: string;
   additions: number;
   deletions: number;
@@ -235,6 +257,8 @@ export interface GhPullDetail {
   body: string;
   branch: string;
   base: string;
+  /** Its branch is in another repository (absent from an older daemon). */
+  fork?: boolean;
   /** The commit at its tip (absent from an older daemon): its changes are read again when it moves. */
   head?: string;
   commits: number;

@@ -108,6 +108,32 @@ pub struct WorktreeSpec {
     /// Starting point of a new branch. Default: the branch checked out at `cwd`.
     #[serde(default)]
     pub base: Option<String>,
+    /// Read from GitHub first. A worktree that has the branch already is used again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<WorktreeFrom>,
+}
+
+/// What a new worktree takes from GitHub.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum WorktreeFrom {
+    /// The branch starts from `base` as it is there.
+    Base,
+    /// Pull request `number`, to work on: its own branch. `fork`: the branch is another
+    /// repository's, `WorktreeSpec::branch` is a local one that holds it.
+    Pull { number: u32, fork: bool },
+    /// Pull request `number`, to read: a local branch holds a copy of it.
+    Review { number: u32 },
+}
+
+/// The pull request a worktree was made from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorktreePull {
+    pub number: u32,
+    /// Only to read it: the branch is a copy.
+    pub review: bool,
+    /// Its last commit when it was read.
+    pub head: String,
 }
 
 /// The git repository around a folder.
@@ -145,6 +171,11 @@ pub struct WorktreeInfo {
     pub ahead: u32,
     /// Commits on `base` that `branch` doesn't have.
     pub behind: u32,
+    /// Commits that are nowhere else: not in `base`, nor on a remote.
+    #[serde(default)]
+    pub unsaved: Option<u32>,
+    #[serde(default)]
+    pub pull: Option<WorktreePull>,
     /// Running sessions inside the worktree.
     pub sessions: Vec<SessionId>,
     /// Why the counts above could not be read.
@@ -169,6 +200,8 @@ pub enum WorktreeAction {
     },
     /// Stop tracking it; nothing on disk changes.
     Forget,
+    /// Brings a pull request under review to its last commit (also under a running session).
+    Refresh,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -320,6 +353,8 @@ pub struct Conversation {
 pub struct SessionWorktree {
     pub path: PathBuf,
     pub branch: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pull: Option<WorktreePull>,
 }
 
 /// A saved way to start an agent. Stored by the daemon in `profiles.toml`.

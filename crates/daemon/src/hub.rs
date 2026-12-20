@@ -127,9 +127,10 @@ impl Hub {
         // A new worktree first: the session starts inside it.
         let (cwd, created_worktree) = match &spec.worktree {
             Some(wt) => {
+                worktrees::fetch(&cwd, wt)?;
                 let _guard = self.worktrees.lock().unwrap();
-                let (record, start) = worktrees::create(&self.cfg, &cwd, wt)?;
-                (start, Some(record))
+                let made = worktrees::create(&self.cfg, &cwd, wt)?;
+                (made.start, made.created)
             }
             None => (cwd, None),
         };
@@ -140,7 +141,7 @@ impl Hub {
             Some(r) => r.repo.clone(),
             None => worktrees::project_root(&cwd).unwrap_or_else(|| cwd.clone()),
         };
-        let worktree = record.map(|r| SessionWorktree { path: r.path, branch: r.branch });
+        let worktree = record.map(|r| SessionWorktree { path: r.path, branch: r.branch, pull: r.pull });
 
         let id = Uuid::new_v4();
         let dir = self.cfg.runtime_dir.join("sessions").join(id.to_string());
@@ -229,8 +230,19 @@ impl Hub {
 
     pub fn worktree_action(&self, path: &std::path::Path, action: &WorktreeAction) -> Result<(Option<WorktreeInfo>, String)> {
         let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        if matches!(action, WorktreeAction::Refresh) {
+            worktrees::fetch_review(&self.cfg, &path)?;
+        }
         let _guard = self.worktrees.lock().unwrap();
         let (kept, message) = worktrees::act(&self.cfg, &path, action, &self.live_in(&path))?;
+        if let (WorktreeAction::Refresh, Some(r)) = (action, &kept) {
+            for s in self.all() {
+                s.update(|i| match &mut i.worktree {
+                    Some(w) if w.path == path => w.pull = r.pull.clone(),
+                    _ => {}
+                });
+            }
+        }
         Ok((kept.map(|r| worktrees::status(&r, self.live_in(&r.path))), message))
     }
 

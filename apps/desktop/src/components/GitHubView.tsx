@@ -14,6 +14,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { create } from "zustand";
 import {
   ArrowLeft,
   BookOpen,
@@ -50,6 +51,7 @@ import {
   readFile,
   repoInfo,
   sendInput,
+  worktreeAction,
 } from "../daemon";
 import { ago, baseName, duration } from "../format";
 import {
@@ -72,13 +74,15 @@ import {
   type GitHubPage,
   type LaunchSpec,
   type SessionInfo,
+  type WorktreeSpec,
 } from "../protocol";
 import { projectOf } from "../sessionText";
 import { useApp } from "../store";
 import { pasteWhenReady } from "../terminals";
+import { pullBranch, reviewAgainPrompt, reviewBranch, reviewPrompt, workPrompt } from "../githubPrompts";
 import { groupChecks, rerunnable, type CheckStep } from "../githubChecks";
 import { byMilestone, focusIssues, inProgress, type Focus } from "../githubOrder";
-import { isUnread, markPullRead, pullState, recordPulls, useProjectGitHub, useSeenPulls } from "../githubState";
+import { isUnread, markPullRead, pullState, recordIssues, recordPulls, useProjectGitHub, useSeenPulls } from "../githubState";
 import { IS_DESKTOP } from "../platform";
 import { plainMarkdown } from "../markdown";
 import { Markdown, MarkdownFiles } from "./Markdown";
@@ -155,6 +159,13 @@ export function ProjectGitHub({ project, phone = false }: { project: string; pho
   }, [opened]);
   // Another project, another page: nothing stays open.
   useEffect(() => setOpened(null), [project, page]);
+  // Except the issue the view was opened for.
+  const asked = useApp((s) => (s.githubIssue?.project === project ? s.githubIssue.number : null));
+  useEffect(() => {
+    if (asked === null) return;
+    setOpened({ kind: "issue", number: asked });
+    useApp.setState({ githubIssue: null });
+  }, [asked]);
 
   const load = useCallback(
     (which: GitHubPage) => {
@@ -164,6 +175,7 @@ export function ProjectGitHub({ project, phone = false }: { project: string; pho
           const entry = { repo, data, at: Date.now() };
           cache.set(`${project}|${which}`, entry);
           if (data.page === "pulls") recordPulls(project, data.pulls, repo.viewer, data.total);
+          if (data.page === "issues") recordIssues(project, data.issues, repo);
           setError(null);
           setLoaded((current) => (current === undefined || current.data.page === which ? entry : current));
         })
@@ -360,24 +372,28 @@ function OpenedItem({
 
 // ---- sessions and branches ----------------------------------------------
 
-interface SessionLinks {
+export interface SessionLinks {
+  /** All of them, the latest first, and the main checkout's branch. */
+  all: SessionInfo[];
+  head: string | null;
   /** Sessions by the branch they work on. */
   byBranch: Map<string, SessionInfo>;
-  /** Local branches. */
-  branches: Set<string>;
+  /** The session working on a pull request, and the one reviewing it. */
+  forPull(pull: { number: number; branch: string; fork?: boolean }): SessionInfo | undefined;
+  reviewing(n: number): SessionInfo | undefined;
   /** The session working on issue `n` (on a branch named `issue-<n>-…`). */
   forIssue(n: number): SessionInfo | undefined;
 }
 
 /** The project's sessions, by branch: a pull request's branch finds its session. */
-function useSessionLinks(project: string): SessionLinks {
+export function useSessionLinks(project: string): SessionLinks {
   const sessions = useApp((s) => s.sessions);
   const epoch = useApp((s) => s.epoch);
-  const [repo, setRepo] = useState<{ head: string | null; branches: string[] } | null>(null);
+  const [repo, setRepo] = useState<{ head: string | null } | null>(null);
   useEffect(() => {
     let current = true;
     repoInfo(project)
-      .then((r) => current && setRepo(r && { head: r.head, branches: r.branches }))
+      .then((r) => current && setRepo(r && { head: r.head }))
       .catch(() => {});
     return () => {
       current = false;
@@ -394,8 +410,11 @@ function useSessionLinks(project: string): SessionLinks {
       if (branch && !byBranch.has(branch)) byBranch.set(branch, s);
     }
     return {
+      all: mine,
+      head: repo?.head ?? null,
       byBranch,
-      branches: new Set(repo?.branches ?? []),
+      forPull: (p) => byBranch.get(pullBranch(p)),
+      reviewing: (n) => mine.find((s) => s.worktree?.pull?.review && s.worktree.pull.number === n),
       forIssue: (n) => [...byBranch].find(([b]) => b === `issue-${n}` || b.startsWith(`issue-${n}-`))?.[1],
     };
   }, [sessions, project, repo]);
@@ -409,7 +428,7 @@ const STATUS_COLOR: Record<string, string> = {
   exited: "var(--exited)",
 };
 
-function SessionChip({ info }: { info: SessionInfo }) {
+export function SessionChip({ info }: { info: SessionInfo }) {
   return (
     <button
       className="gh-chip gh-session"
@@ -432,14 +451,47 @@ function claudeSpec(cwd: string): LaunchSpec {
   return profile ? profileSpec(profile, cwd) : { agent: "claude", cwd };
 }
 
-/** Starts claude in a worktree on `branch` and writes `prompt` into it, unsent. */
-async function startSession(project: string, name: string, branch: string, base: string | null, prompt: string) {
-  try {
-    const info = await launch({ ...claudeSpec(project), name, worktree: { branch, base } });
-    pasteWhenReady(info.id, prompt, () => useApp.getState().sessions[info.id]?.status, (d) => sendInput(info.id, d));
-  } catch (e) {
-    showToast(errorText(e));
-  }
+/** Starts claude in a worktree and writes `prompt` into it, unsent. */
+async function startSession(project: string, name: string, worktree: WorktreeSpec, prompt: string) {
+  const info = await launch({ ...claudeSpec(project), name: name.slice(0, 40), worktree });
+  pasteWhenReady(info.id, prompt, () => useApp.getState().sessions[info.id]?.status, (d) => sendInput(info.id, d));
+}
+
+/** Being started: GitHub is read first, which takes a moment (a second click does nothing). */
+const useStarting = create<{ keys: ReadonlySet<string> }>(() => ({ keys: new Set() }));
+
+function startOnce(key: string, start: () => Promise<void>) {
+  const { keys } = useStarting.getState();
+  if (keys.has(key)) return;
+  useStarting.setState({ keys: new Set([...keys, key]) });
+  start()
+    .catch((e) => showToast(errorText(e)))
+    .finally(() => useStarting.setState((s) => ({ keys: new Set([...s.keys].filter((k) => k !== key)) })));
+}
+
+function StartButton({ id, label, title, className, onStart }: {
+  /** What it starts, once whatever the button. */
+  id: string;
+  label: string;
+  title: string;
+  className?: string;
+  onStart: () => Promise<void>;
+}) {
+  const busy = useStarting((s) => s.keys.has(id));
+  return (
+    <button
+      className={className}
+      title={title}
+      disabled={busy}
+      onClick={(e) => {
+        e.stopPropagation();
+        startOnce(id, onStart);
+      }}
+    >
+      {busy ? <LoaderCircle size={13} className="spin" /> : <Play size={13} />}
+      {label}
+    </button>
+  );
 }
 
 /** Writes `text` into a running session's prompt (unsent) and shows it. */
@@ -485,6 +537,65 @@ function reviewText(p: GhPull): { text: string; kind: string } {
   return { text: p.reviews.length ? "Commented" : "No review yet", kind: "muted" };
 }
 
+/** Starts a session on pull request `number`, read whole first: to go on with it, or to review it. */
+async function startOnPull(project: string, repo: GhRepo, number: number, what: "work" | "review") {
+  const pull = await githubPull(project, number);
+  if (pull.fork === undefined) throw new Error("this pastred is too old to start on a pull request: restart it");
+  if (pull.state !== "OPEN") throw new Error(`pull request #${number} is ${pull.state.toLowerCase()}`);
+  const title = `#${number} ${pull.title}`;
+  if (what === "review") {
+    const worktree = { branch: reviewBranch(number), base: pull.base, from: { kind: "review", number } as const };
+    await startSession(project, `Review ${title}`, worktree, reviewPrompt(pull, repo));
+  } else {
+    const worktree = { branch: pullBranch(pull), base: pull.base, from: { kind: "pull", number, fork: pull.fork } as const };
+    await startSession(project, title, worktree, workPrompt(pull, repo));
+  }
+}
+
+/** The buttons that start a session on a pull request: what is expected of the user first. */
+export function StartOnPull({ number, mine, work, review, repo, project, className }: {
+  number: number;
+  /** Written by the user: to work on, rather than to review. */
+  mine: boolean;
+  /** Which to offer: no session does it yet. */
+  work: boolean;
+  review: boolean;
+  repo: GhRepo;
+  project: string;
+  /** Of the first one, then of the other. */
+  className: [string, string];
+}) {
+  const buttons = [
+    { what: "review" as const, label: "Review it", title: "Claude reads a copy of it and tells you what it finds; nothing is posted", shown: review },
+    { what: "work" as const, label: "Work on it", title: "Claude goes on with it, on its branch", shown: work },
+  ];
+  if (mine) buttons.reverse();
+  return (
+    <>
+      {buttons
+        .filter((b) => b.shown)
+        .map((b, i) => (
+          <StartButton
+            key={b.what}
+            id={`${project}|${b.what}|${number}`}
+            label={b.label}
+            title={b.title}
+            className={className[i]}
+            onStart={() => startOnPull(project, repo, number, b.what)}
+          />
+        ))}
+    </>
+  );
+}
+
+/** The pull request moved since `session` reviewed it: its folder is brought up to date, then what is new is asked. */
+async function reviewAgain(session: SessionInfo) {
+  const { path, pull } = session.worktree!;
+  const { worktree } = await worktreeAction(path, { action: "refresh" });
+  if (!worktree?.pull) throw new Error("the review folder could not be brought up to date");
+  sendTo(session, reviewAgainPrompt(pull!.number, pull!.head, worktree.pull.head));
+}
+
 /** What a pull request's session needs to hear: failed checks, open review comments. */
 export function feedbackFor(pull: GhPull, repo: GhRepo): string {
   const lines = [`Pull request #${pull.number} (${pull.title}) on ${repo.name} needs work: ${pull.url}`];
@@ -515,7 +626,7 @@ function useCurrentPull(project: string, links: SessionLinks, pulls: GhPull[]) {
   const last = useApp((s) => s.lastInProject[project]);
   return useMemo(() => {
     const found = pulls.flatMap((pull) => {
-      const session = links.byBranch.get(pull.branch);
+      const session = links.forPull(pull);
       return session ? [{ pull, session }] : [];
     });
     found.sort((a, b) => byUse(last)(a.session, b.session));
@@ -551,13 +662,14 @@ function Pulls({
     );
   }
   const rest = pulls.filter((p) => p !== pick);
+  const ours = (p: GhPull) => !!links.forPull(p);
   const shown = rest.filter((p) =>
-    filter === "review" ? p.review_requested : filter === "sessions" ? links.byBranch.has(p.branch) : true,
+    filter === "review" ? p.review_requested : filter === "sessions" ? ours(p) : true,
   );
   const filters = [
     { id: "open" as const, label: "Open", n: pick ? total - 1 : total },
     { id: "review" as const, label: "Review requested", n: rest.filter((p) => p.review_requested).length },
-    { id: "sessions" as const, label: "From my sessions", n: rest.filter((p) => links.byBranch.has(p.branch)).length },
+    { id: "sessions" as const, label: "From my sessions", n: rest.filter(ours).length },
   ];
   return (
     <div className="gh-list wide">
@@ -571,7 +683,8 @@ function Pulls({
             <span>Open one to read it here: its conversation, checks and reviewers.</span>
           </Filters>
           {shown.map((p) => {
-            const session = links.byBranch.get(p.branch);
+            const session = links.forPull(p);
+            const reviewer = links.reviewing(p.number);
             const review = reviewText(p);
             return (
               <div
@@ -600,11 +713,23 @@ function Pulls({
                     </span>
                     <span className={`gh-chip ${review.kind}`}>{review.text}</span>
                     {session && <SessionChip info={session} />}
+                    {reviewer && <SessionChip info={reviewer} />}
                   </span>
                 </span>
                 <span className="gh-comments" title="Comments">
                   <MessageSquare size={13} />
                   {p.comments}
+                </span>
+                <span className="gh-starts">
+                  <StartOnPull
+                    number={p.number}
+                    mine={p.author === repo.viewer}
+                    work={!session}
+                    review={!reviewer}
+                    repo={repo}
+                    project={project}
+                    className={["gh-start", "gh-start quiet"]}
+                  />
                 </span>
               </div>
             );
@@ -642,9 +767,9 @@ function PullBand({
   /** Read it whole, here. */
   onOpen: () => void;
 }) {
-  const session = links.byBranch.get(pull.branch);
+  const session = links.forPull(pull);
+  const reviewer = links.reviewing(pull.number);
   const feedback = pull.failed_checks.length > 0 || pull.open_threads.length > 0;
-  const canStart = !session && links.branches.has(pull.branch);
   const review = reviewText(pull);
   return (
     <section className="gh-current gh-pull" aria-label={`Pull request #${pull.number}, in progress`}>
@@ -652,6 +777,7 @@ function PullBand({
         <span className="gh-current-kicker">
           <span className="gh-kicker">In progress</span>
           {session && <SessionChip info={session} />}
+          {reviewer && <SessionChip info={reviewer} />}
         </span>
         <h2>
           <GitPullRequest size={17} className={pull.draft ? "gh-icon muted" : "gh-icon open"} />
@@ -730,23 +856,6 @@ function PullBand({
             Show the session
           </button>
         )}
-        {canStart && (
-          <button
-            className="primary"
-            onClick={() =>
-              startSession(
-                project,
-                `#${pull.number} ${pull.title}`.slice(0, 40),
-                pull.branch,
-                null,
-                feedback ? feedbackFor(pull, repo) : `Continue pull request #${pull.number} (${pull.title}): ${pull.url}`,
-              )
-            }
-          >
-            <Play size={13} />
-            Start a session on {pull.branch}
-          </button>
-        )}
         {session && feedback && (
           <button
             onClick={() => sendTo(session, feedbackFor(pull, repo))}
@@ -756,6 +865,15 @@ function PullBand({
           </button>
         )}
         <button onClick={onOpen}>Read the conversation</button>
+        <StartOnPull
+          number={pull.number}
+          mine={pull.author === repo.viewer}
+          work={!session}
+          review={!reviewer}
+          repo={repo}
+          project={project}
+          className={["", ""]}
+        />
         <button onClick={() => browse(pull.url)}>
           <ExternalLink size={13} />
           Open on GitHub
@@ -1040,10 +1158,7 @@ function IssuePage({
             ) : closed ? (
               <span className="gh-muted">None</span>
             ) : (
-              <button className="primary" onClick={() => startFromIssue(project, head, repo)}>
-                <Play size={13} />
-                Start a session
-              </button>
+              <StartOnIssue issue={head} repo={repo} project={project} className="primary" />
             )}
           </div>
           <div className="gh-side-part">
@@ -1395,10 +1510,11 @@ function PullPage({
       </div>
     );
   }
-  const session = links.byBranch.get(head.branch);
+  const session = links.forPull(head);
+  const reviewer = links.reviewing(head.number);
+  const reviewed = reviewer?.worktree?.pull?.head;
   // Failures and comments to send: from the list's reading (the page's own has every thread).
   const feedback = summary ? summary.failed_checks.length > 0 || summary.open_threads.length > 0 : false;
-  const canStart = !session && links.branches.has(head.branch);
   const state = pull?.state === "MERGED" ? "Merged" : pull?.state === "CLOSED" ? "Closed" : head.draft ? "Draft" : "Open";
   const commits = pull?.commits;
   const open = pull?.threads.filter((t) => !t.resolved) ?? [];
@@ -1505,33 +1621,40 @@ function PullPage({
           <aside className="gh-pr-side">
             <div className="gh-side-part">
               <h3>Session</h3>
-              {session ? <SessionChip info={session} /> : <span className="gh-muted">None on this branch</span>}
               {session && (
-                <button className="primary" onClick={() => useApp.getState().activate(session.id)}>
-                  Show the session
-                </button>
+                <>
+                  <SessionChip info={session} />
+                  <button className="primary" onClick={() => useApp.getState().activate(session.id)}>
+                    Show the session
+                  </button>
+                </>
               )}
               {session && feedback && (
                 <button onClick={() => summary && sendTo(session, feedbackFor(summary, repo))} title="Writes them into the session’s prompt, for you to send">
                   {summary && feedbackLabel(summary)}
                 </button>
               )}
-              {canStart && (
-                <button
-                  className="primary"
-                  onClick={() =>
-                    startSession(
-                      project,
-                      `#${head.number} ${head.title}`.slice(0, 40),
-                      head.branch,
-                      null,
-                      summary && feedback ? feedbackFor(summary, repo) : `Continue pull request #${head.number} (${head.title}): ${head.url}`,
-                    )
-                  }
-                >
-                  <Play size={13} />
-                  Start a session
-                </button>
+              {reviewer && <SessionChip info={reviewer} />}
+              {reviewer && pull?.head && reviewed && pull.head !== reviewed && (
+                <StartButton
+                  id={`${project}|again|${head.number}`}
+                  label="Review the new commits"
+                  title="Brings its copy up to date and writes what to look at into its prompt, for you to send"
+                  onStart={() => reviewAgain(reviewer)}
+                />
+              )}
+              {(pull?.state ?? "OPEN") === "OPEN" ? (
+                <StartOnPull
+                  number={head.number}
+                  mine={pull?.mine ?? head.author === repo.viewer}
+                  work={!session}
+                  review={!reviewer}
+                  repo={repo}
+                  project={project}
+                  className={[session || reviewer ? "" : "primary", ""]}
+                />
+              ) : (
+                !session && !reviewer && <span className="gh-muted">None</span>
               )}
             </div>
             <div className="gh-side-part">
@@ -1652,9 +1775,19 @@ function issuePrompt(issue: IssueText, repo: GhRepo): string {
   return `Work on issue #${issue.number} of ${repo.name}: ${issue.title}\n${issue.url}${body ? `\n\n${body}` : ""}`;
 }
 
-function startFromIssue(project: string, issue: IssueText, repo: GhRepo) {
+/** Starts a session on an issue, on a branch from the default one as it is on GitHub. */
+export function StartOnIssue({ issue, repo, project, className }: { issue: IssueText; repo: GhRepo; project: string; className: string }) {
   const branch = `issue-${issue.number}-${slug(issue.title)}`.replace(/-$/, "");
-  void startSession(project, `#${issue.number} ${issue.title}`.slice(0, 40), branch, repo.default_branch, issuePrompt(issue, repo));
+  const worktree = { branch, base: repo.default_branch, from: { kind: "base" } as const };
+  return (
+    <StartButton
+      id={`${project}|issue|${issue.number}`}
+      label="Start a session"
+      title={`Claude works on it, on a new branch from ${repo.default_branch}`}
+      className={className}
+      onStart={() => startSession(project, `#${issue.number} ${issue.title}`, worktree, issuePrompt(issue, repo))}
+    />
+  );
 }
 
 /** A label's own color, readable on the dark background. */
@@ -1855,10 +1988,7 @@ function IssueRow({
       {session ? (
         <SessionChip info={session} />
       ) : (
-        <button className="gh-start" onClick={() => startFromIssue(project, issue, repo)}>
-          <Play size={12} />
-          Start a session
-        </button>
+        <StartOnIssue issue={issue} repo={repo} project={project} className="gh-start" />
       )}
     </div>
   );
@@ -2131,11 +2261,11 @@ function Roadmap({
   const mine = board?.columns.reduce((n, c) => n + c.items.filter(isMine).length, 0) ?? 0;
   // Pull requests read on their page give their branch, so their session.
   const pulls = cache.get(`${project}|pulls`)?.data;
-  const pullBranch = new Map(pulls?.page === "pulls" ? pulls.pulls.map((p) => [p.number, p.branch]) : []);
+  const branches = new Map(pulls?.page === "pulls" ? pulls.pulls.map((p) => [p.number, pullBranch(p)]) : []);
   const sessionOf = (kind: string, n: number | null) => {
     if (n === null) return undefined;
     if (kind === "issue") return links.forIssue(n);
-    const branch = pullBranch.get(n);
+    const branch = branches.get(n);
     return branch ? links.byBranch.get(branch) : undefined;
   };
   if (data.milestones.length === 0 && data.projects.length === 0) {
