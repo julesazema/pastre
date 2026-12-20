@@ -65,7 +65,8 @@ jobs:
           python3 packaging/release/latest-json.py "$VERSION" "$B" \
             "https://github.com/${{ github.repository }}/releases/download/$TAG" notes.md > latest.json
           SUM=$(sha256sum "$B/deb/Pastre_${VERSION}_amd64.deb" | cut -d' ' -f1)
-          sed -e "s/^pkgver=.*/pkgver=$VERSION/" -e "s/^sha256sums=.*/sha256sums=('$SUM')/" \
+          LICENSE_SUM=$(sha256sum LICENSE | cut -d' ' -f1)
+          sed -e "s/^pkgver=.*/pkgver=$VERSION/" -e "s/^sha256sums=.*/sha256sums=('$SUM' '$LICENSE_SUM')/" \
             packaging/arch/PKGBUILD > PKGBUILD
 
       - name: Publish

@@ -15,11 +15,13 @@ provides=('pastre' 'agentshub-bin')
 conflicts=('pastre' 'agentshub-bin')
 replaces=('agentshub-bin')
 options=('!strip' '!debug')
-source=("Pastre_${pkgver}_amd64.deb::${url}/releases/download/v${pkgver}/Pastre_${pkgver}_amd64.deb")
+source=("Pastre_${pkgver}_amd64.deb::${url}/releases/download/v${pkgver}/Pastre_${pkgver}_amd64.deb"
+        "LICENSE-${pkgver}::https://raw.githubusercontent.com/julesazema/pastre/v${pkgver}/LICENSE")
 noextract=()
-sha256sums=('SKIP')
+sha256sums=('SKIP' 'SKIP')
 
 package() {
   bsdtar -xf data.tar.gz -C "${pkgdir}"
   chmod 755 "${pkgdir}/usr" "${pkgdir}/usr/bin"
+  install -Dm644 "LICENSE-${pkgver}" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
 }
