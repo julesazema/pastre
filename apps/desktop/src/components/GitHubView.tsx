@@ -52,7 +52,7 @@ import {
   sendInput,
   worktreeAction,
 } from "../daemon";
-import { ago, baseName, duration } from "../format";
+import { ago, baseName, duration, every } from "../format";
 import {
   profileSpec,
   type GhAction,
@@ -241,10 +241,10 @@ export function ProjectGitHub({ project, phone = false }: { project: string; pho
     };
     window.addEventListener("focus", onFocus);
     // "Updated N min ago" moves on.
-    const clock = window.setInterval(() => setTick((n) => n + 1), 30_000);
+    const stopClock = every(30_000, () => setTick((n) => n + 1));
     return () => {
       window.clearInterval(timer);
-      window.clearInterval(clock);
+      stopClock();
       window.removeEventListener("focus", onFocus);
     };
   }, [project, page, load]);

@@ -1,15 +1,69 @@
-// Small display helpers.
+// Small display helpers, and the clocks that keep them current.
 
-import { useEffect, useState } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 
-/** Re-renders every `ms` so durations stay current. */
+/**
+ * Calls `fn` every `ms` while the window is shown (not hidden in the tray, not a
+ * phone tab in the background), and once at once when it shows again if a call was
+ * missed meanwhile. Returns its stop.
+ */
+export function every(ms: number, fn: () => void): () => void {
+  let timer = 0;
+  let last = Date.now();
+  const run = () => {
+    last = Date.now();
+    fn();
+  };
+  const onVisibility = () => {
+    window.clearInterval(timer);
+    if (document.visibilityState !== "visible") return;
+    if (Date.now() - last >= ms) run();
+    timer = window.setInterval(run, ms);
+  };
+  document.addEventListener("visibilitychange", onVisibility);
+  onVisibility();
+  return () => {
+    window.clearInterval(timer);
+    document.removeEventListener("visibilitychange", onVisibility);
+  };
+}
+
+/** One clock for each period, shared by whoever shows durations with it. */
+const clocks = new Map<number, { now: number; listeners: Set<() => void>; stop: () => void }>();
+
+function clock(ms: number) {
+  let c = clocks.get(ms);
+  if (!c) clocks.set(ms, (c = { now: Date.now(), listeners: new Set(), stop: () => {} }));
+  return c;
+}
+
+/**
+ * Re-renders every `ms` so durations stay current, all at once rather than each on
+ * its own timer, and not while the window is hidden.
+ */
 export function useNow(ms = 1000): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), ms);
-    return () => window.clearInterval(timer);
-  }, [ms]);
-  return now;
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      const c = clock(ms);
+      c.listeners.add(listener);
+      if (c.listeners.size === 1) {
+        const tick = () => {
+          c.now = Date.now();
+          for (const l of c.listeners) l();
+        };
+        c.stop = every(ms, tick);
+        tick(); // a clock left idle has an old time
+      }
+      return () => {
+        c.listeners.delete(listener);
+        if (c.listeners.size > 0) return;
+        c.stop();
+        if (clocks.get(ms) === c) clocks.delete(ms);
+      };
+    },
+    [ms],
+  );
+  return useSyncExternalStore(subscribe, () => clock(ms).now);
 }
 
 /** 45s, 3m 05s, 2h 10m */

@@ -147,6 +147,9 @@ Pastre/
   - Each session stores its launch spec, so Restart/Resume reuses it exactly.
   - Protocol v2. A daemon of another version is detected; `pastre shutdown` or the app's "Restart daemon…" stops it by signal (pid from the socket's peer credentials).
 - [x] **Phase 1 — daemon + `pastre`**: done. 20 tests cover PTY I/O, replay on reattach, process-group kill, hook and heuristic status, a 30 MB flood with a stalled client, the single-instance lock, and the real `pastre hook` binary. Checked live with claude: status goes idle (1 s after launch), working on the prompt, then idle and flagged for attention on `Stop`, with no hook errors in claude's UI.
+- [ ] **Lighter on resources** (users found Pastre heavy; audit 2026-12-21, measured with an isolated daemon in WebKitGTK). The daemon is cheap (0.3 % CPU, ~4 MB a session); the cost is the UI: WebKit's ~185 MB to start, each terminal's memory (hidden tabs included), and, without GPU compositing (VMs, the NVIDIA `WEBKIT_DISABLE_COMPOSITING_MODE` workaround), its animations, close to a core.
+  - [x] **Step 1**: the "working" marks dim through one class switched twice a second (`pulse.ts`) rather than CSS animations; terminals keep 5,000 lines (was 20,000); the clocks behind durations are shared and stop, like the usage, remote-access and activity reads, while the window is hidden (`every` in `format.ts`); the sidebar's selection mark keeps its observers. Measured without GPU: home with 5 busy sessions 455 → 109 ms of CPU a second, hidden ~10; 10 full terminals 672 → 420 MB.
+  - [ ] **Next**: hidden terminals let go of their WebGL context and get a shorter replay; then the daemon's two bugs (the phone bridge's `read_frame` in a `select!` is not cancel-safe; a transcript line over 4 MB stalls the conversation view).
 
 ## Phases
 

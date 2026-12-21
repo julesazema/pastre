@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { renderSVG } from "uqr";
 import { copyText } from "../clipboard";
 import { openUrl, remoteAccess } from "../daemon";
-import { ago, useNow } from "../format";
+import { ago, every, useNow } from "../format";
 import type { RemoteAction, RemoteStatus } from "../protocol";
 import { useApp } from "../store";
 import { CheckRow, Group, ItemText } from "./SettingsParts";
@@ -37,8 +37,7 @@ export function RemoteAccess() {
   // Kept fresh while shown: devices connect, codes get used.
   useEffect(() => {
     void run({ action: "status" });
-    const every = window.setInterval(() => void run({ action: "status" }), REFRESH_MS);
-    return () => window.clearInterval(every);
+    return every(REFRESH_MS, () => void run({ action: "status" }));
   }, [run]);
 
   if (!status) return error ? <div className="form-error">{error}</div> : null;

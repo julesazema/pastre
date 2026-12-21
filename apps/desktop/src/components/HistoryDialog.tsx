@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { sessionHistory } from "../daemon";
+import { every } from "../format";
 import type { HistoryEvent, HistoryKind } from "../protocol";
 import { useApp } from "../store";
 import { Modal } from "./Modal";
@@ -28,10 +29,10 @@ export function HistoryDialog({ session }: { session: string }) {
         .then((e) => !stop && setEvents(e))
         .catch((e) => !stop && setError(String(e)));
     load();
-    const timer = window.setInterval(load, 2000);
+    const stopTimer = every(2000, load);
     return () => {
       stop = true;
-      window.clearInterval(timer);
+      stopTimer();
     };
   }, [session]);
 

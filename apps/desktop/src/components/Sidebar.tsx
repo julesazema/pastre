@@ -61,7 +61,6 @@ export function Sidebar() {
   const epoch = useApp((s) => s.epoch);
   const collapsed = useApp((s) => s.collapsedProjects);
   const [recent, setRecent] = useState<RecentDir[]>([]);
-  const scrollRef = useRef<HTMLDivElement>(null);
   const projectOrder = useApp((s) => s.projectOrder);
   const groups = byProject(tabs, sessions, projectOrder);
   // Dragging a project: which one, and the one it would go before (null: the end).
@@ -123,8 +122,8 @@ export function Sidebar() {
         </button>
       </nav>
 
-      <div className="sidebar-scroll" ref={scrollRef}>
-        <SelectionMark container={scrollRef} />
+      <div className="sidebar-scroll">
+        <SelectionMark />
         {groups.length > 0 && <div className="sidebar-section">Projects</div>}
         <div
           className={`project-list${marker === null ? " drop-end" : ""}`}
@@ -260,17 +259,20 @@ export function Sidebar() {
  * The tint behind the session in view: one, which slides to the session selected,
  * rather than one drawn on each row.
  */
-function SelectionMark({ container }: { container: React.RefObject<HTMLDivElement | null> }) {
+function SelectionMark() {
   const mark = useRef<HTMLDivElement>(null);
   // Rendered again when the session in view changes (the sidebar itself isn't).
   useApp(sessionInView);
   useApp((s) => s.collapsedProjects);
-  // Re-placed after every render of the sidebar (sessions come, go, fold, change height).
+  const place = useRef(() => {});
+  // Re-placed after every render of the sidebar (sessions come, go, move, fold)…
+  useLayoutEffect(() => place.current());
+  // … and when a project's block changes height, or projects come and go.
   useLayoutEffect(() => {
-    const box = container.current;
     const el = mark.current;
-    if (!box || !el) return;
-    const place = () => {
+    const box = el?.parentElement; // set before this runs, unlike the parent's own ref
+    if (!el || !box) return;
+    place.current = () => {
       const row = box.querySelector<HTMLElement>(".session-row.selected");
       if (!row) {
         el.classList.remove("shown");
@@ -288,11 +290,19 @@ function SelectionMark({ container }: { container: React.RefObject<HTMLDivElemen
       el.classList.remove("no-slide");
       el.classList.add("shown");
     };
-    place();
-    const observer = new ResizeObserver(place);
-    for (const child of box.children) observer.observe(child);
-    return () => observer.disconnect();
-  });
+    const sizes = new ResizeObserver(() => place.current());
+    const observe = () => {
+      sizes.disconnect();
+      for (const child of box.children) sizes.observe(child); // calls place at once
+    };
+    const children = new MutationObserver(observe);
+    children.observe(box, { childList: true });
+    observe();
+    return () => {
+      sizes.disconnect();
+      children.disconnect();
+    };
+  }, []);
   return <div ref={mark} className="selection-mark" aria-hidden />;
 }
 

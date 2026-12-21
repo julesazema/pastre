@@ -2,7 +2,7 @@
 // Which agents appear is set in Settings → Usage.
 import { useEffect } from "react";
 import { getSettings, usage } from "../daemon";
-import { useNow } from "../format";
+import { every, useNow } from "../format";
 import { AGENT_LABEL, type AgentUsage, type LimitWindow, type TokenCounts } from "../protocol";
 import { useApp } from "../store";
 import "./UsagePanel.css";
@@ -58,11 +58,11 @@ function useUsageRefresh() {
         .then((agents) => live && useApp.setState({ usage: agents, usageError: null }))
         .catch((e) => live && useApp.setState({ usage: [], usageError: String(e) }));
     load();
-    const timer = window.setInterval(load, REFRESH_MS);
+    const stop = every(REFRESH_MS, load);
     window.addEventListener("focus", load);
     return () => {
       live = false;
-      window.clearInterval(timer);
+      stop();
       window.removeEventListener("focus", load);
     };
   }, [epoch]);

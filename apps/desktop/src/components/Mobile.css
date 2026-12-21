@@ -308,7 +308,10 @@ button.m-update {
 .m-avatar.working::after,
 .m-avatar.starting::after {
   border-color: var(--working);
-  animation: pulse 1.4s ease-in-out infinite;
+}
+.pulse-dim .m-avatar.working::after,
+.pulse-dim .m-avatar.starting::after {
+  opacity: 0.35; /* pulse.ts */
 }
 .m-row-main {
   display: flex;

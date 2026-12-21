@@ -248,8 +248,8 @@ kbd {
 .tab.status-idle .tab-agent {
   color: var(--idle);
 }
-.tab.status-working .tab-agent svg {
-  animation: pulse 1.2s ease-in-out infinite;
+.pulse-dim .tab.status-working .tab-agent svg {
+  opacity: 0.35; /* pulse.ts */
 }
 .tab-text {
   display: flex;
@@ -308,7 +308,9 @@ kbd {
 }
 .status-dot.working {
   background: var(--working);
-  animation: pulse 1.2s ease-in-out infinite;
+}
+.pulse-dim .status-dot.working {
+  opacity: 0.35; /* pulse.ts */
 }
 .status-dot.waiting {
   background: var(--waiting);
@@ -321,12 +323,6 @@ kbd {
 }
 .status-dot.attention {
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--waiting) 35%, transparent);
-}
-
-@keyframes pulse {
-  50% {
-    opacity: 0.35;
-  }
 }
 
 /* Status bar */

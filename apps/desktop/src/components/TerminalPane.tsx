@@ -29,7 +29,7 @@ export function TerminalPane({ id, visible }: Props) {
       fontSize: 13,
       lineHeight: 1.15,
       cursorBlink: true,
-      scrollback: 20000,
+      scrollback: 5000, // 20000 lines cost ~25 MB more a terminal, hidden tabs included
       allowProposedApi: true,
       theme: themeById(useApp.getState().theme).terminal,
     });
