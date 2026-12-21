@@ -66,7 +66,8 @@ export function MobileApp() {
   const settingsOpen = useApp((s) => s.settingsOpen);
   const conversationsOpen = useApp((s) => s.conversationsOpen);
   const historyFor = useApp((s) => s.historyFor);
-  const [starting, setStarting] = useState(false);
+  /** The new session sheet: `true` for any folder, a path for that project's. */
+  const [starting, setStarting] = useState<boolean | string>(false);
   // The project whose GitHub view is over the list: still there when a session opened from it closes.
   const [github, setGitHub] = useState<string | null>(null);
 
@@ -90,10 +91,12 @@ export function MobileApp() {
       {session ? (
         <SessionScreen key={session} id={session} />
       ) : (
-        <ListScreen onNew={() => setStarting(true)} onGitHub={setGitHub} />
+        <ListScreen onNew={(project) => setStarting(project ?? true)} onGitHub={setGitHub} />
       )}
       {!session && github && <MobileGitHub project={github} onClose={() => setGitHub(null)} />}
-      {starting && <NewSession onClose={() => setStarting(false)} />}
+      {starting && (
+        <NewSession folder={typeof starting === "string" ? starting : undefined} onClose={() => setStarting(false)} />
+      )}
       {settingsOpen && <Settings />}
       {conversationsOpen && <Conversations />}
       {historyFor && <HistoryDialog session={historyFor} />}
@@ -292,22 +295,21 @@ function rank(info: SessionInfo): number {
   return ({ working: 2, starting: 3, idle: 4, exited: 5 } as const)[info.status] ?? 4;
 }
 
-/** A project's GitHub view, from the list; marked when a pull request needs you. Absent when it is not on GitHub. */
+/** A project's GitHub view, from its heading; marked when a pull request needs you. Absent when it is not on GitHub. */
 function GitHubButton({ group, onOpen }: { group: ProjectGroup; onOpen: () => void }) {
   const gh = useProjectGitHub(group.path);
   if (!isGitHub(gh.repo?.web_url)) return null;
   const waiting = needsAttention(gh, new Set(group.sessions.flatMap((s) => sessionBranch(s, gh.repo) ?? [])));
   const why = waiting.map((p) => `#${p.number} ${p.review_requested ? "asks for your review" : pullState(p).text}`);
   return (
-    <button className="m-chip" aria-label={[`GitHub: ${baseName(group.path)}`, ...why].join(", ")} onClick={onOpen}>
-      <GitHubMark size={15} />
-      {baseName(group.path)}
+    <button className="m-icon" aria-label={[`GitHub: ${baseName(group.path)}`, ...why].join(", ")} onClick={onOpen}>
+      <GitHubMark size={17} />
       {waiting.length > 0 && <span className="m-badge" />}
     </button>
   );
 }
 
-function ListScreen({ onNew, onGitHub }: { onNew: () => void; onGitHub: (project: string) => void }) {
+function ListScreen({ onNew, onGitHub }: { onNew: (project?: string) => void; onGitHub: (project: string) => void }) {
   const push = usePush();
   const sessions = useApp((s) => s.sessions);
   const tabs = useApp((s) => s.tabs);
@@ -330,6 +332,16 @@ function ListScreen({ onNew, onGitHub }: { onNew: () => void; onGitHub: (project
       (!words ||
         [i.name, baseName(projectOf(i)), i.last_prompt, i.last_reply, i.detail].some((t) => t?.toLowerCase().includes(words))),
   );
+
+  // By project, the one with the session that needs you most first; each with all its sessions
+  // (for its GitHub view), and those shown.
+  const groups = new Map<string, { group: ProjectGroup; shown: SessionInfo[] }>();
+  for (const info of shown) {
+    const path = projectOf(info);
+    const group = projects.find((g) => g.path === path) ?? { path, sessions: [info] };
+    if (!groups.has(path)) groups.set(path, { group, shown: [] });
+    groups.get(path)!.shown.push(info);
+  }
 
   const menu = (e: React.MouseEvent) =>
     openContextMenu(e, [
@@ -380,11 +392,6 @@ function ListScreen({ onNew, onGitHub }: { onNew: () => void; onGitHub: (project
       <main className="m-list">
         <UpdateCard />
         <NotificationsNudge push={push} />
-        <div className="m-chips m-github" role="group" aria-label="GitHub">
-          {projects.map((g) => (
-            <GitHubButton key={g.path} group={g} onOpen={() => onGitHub(g.path)} />
-          ))}
-        </div>
         {connection !== "connected" && all.length === 0 && <p className="m-empty">Connecting to your computer…</p>}
         {connection === "connected" && all.length === 0 && (
           <p className="m-empty">No sessions running. Start one with the button below.</p>
@@ -392,11 +399,28 @@ function ListScreen({ onNew, onGitHub }: { onNew: () => void; onGitHub: (project
         {all.length > 0 && shown.length === 0 && (
           <p className="m-empty">{words ? "No session matches." : filter === "needs" ? "Nothing needs you." : "Nothing is working."}</p>
         )}
-        {shown.map((info) => (
-          <SessionRow key={info.id} info={info} now={now} />
+        {[...groups.values()].map(({ group, shown }) => (
+          <section key={group.path} className="m-project" aria-label={baseName(group.path)}>
+            <h2 className="m-project-head">
+              <span className="m-project-name">{baseName(group.path)}</span>
+              <span className="m-project-count">{shown.length}</span>
+              <span className="m-spacer" />
+              <GitHubButton group={group} onOpen={() => onGitHub(group.path)} />
+              <button
+                className="m-icon"
+                aria-label={`New session in ${baseName(group.path)}`}
+                onClick={() => onNew(group.path)}
+              >
+                <Plus size={19} />
+              </button>
+            </h2>
+            {shown.map((info) => (
+              <SessionRow key={info.id} info={info} now={now} />
+            ))}
+          </section>
         ))}
       </main>
-      <button className="m-fab primary" aria-label="New session" title="New session" onClick={onNew}>
+      <button className="m-fab primary" aria-label="New session" title="New session" onClick={() => onNew()}>
         <Plus size={24} />
       </button>
     </div>
@@ -468,7 +492,6 @@ function SessionRow({ info, now }: { info: SessionInfo; now: number }) {
         <span className="m-row-main">
           <span className="m-row-top">
             <span className="m-row-name">{info.name}</span>
-            <span className="m-tag">{baseName(projectOf(info))}</span>
             {ports.map((port) => (
               <span key={port} className="m-tag port">
                 :{port}
@@ -915,17 +938,20 @@ function SelectText({ id, onClose }: { id: SessionId; onClose: () => void }) {
   );
 }
 
-/** Start a session: a recent folder and an agent. */
-function NewSession({ onClose }: { onClose: () => void }) {
+/** Start a session: a recent folder (or `folder`, from a project's heading) and an agent. */
+function NewSession({ folder, onClose }: { folder?: string; onClose: () => void }) {
   const profiles = useApp((s) => s.profiles);
-  const [recent, setRecent] = useState<RecentDir[] | null>(null);
+  const [recent, setRecent] = useState<RecentDir[] | null>(
+    folder ? [{ path: folder, last_used_ms: 0, uses: 0 }] : null,
+  );
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    if (folder) return;
     recentDirs()
       .then(setRecent)
       .catch(() => setRecent([]));
-  }, []);
+  }, [folder]);
 
   const start = (profile: (typeof profiles)[number], cwd: string) => {
     setBusy(true);
@@ -941,7 +967,7 @@ function NewSession({ onClose }: { onClose: () => void }) {
     <div className="m-sheet-backdrop" onClick={onClose}>
       <div className="m-sheet" onClick={(e) => e.stopPropagation()}>
         <header className="m-sheet-head">
-          <span className="m-title">New session</span>
+          <span className="m-title">{folder ? `New session in ${baseName(folder)}` : "New session"}</span>
           <span className="m-spacer" />
           <button className="m-icon" aria-label="Close" onClick={onClose}>
             <X size={20} />
@@ -967,15 +993,17 @@ function NewSession({ onClose }: { onClose: () => void }) {
               </div>
             </div>
           ))}
-          <button
-            className="m-sheet-link"
-            onClick={() => {
-              onClose();
-              useApp.setState({ conversationsOpen: true });
-            }}
-          >
-            <History size={15} /> Resume a conversation…
-          </button>
+          {!folder && (
+            <button
+              className="m-sheet-link"
+              onClick={() => {
+                onClose();
+                useApp.setState({ conversationsOpen: true });
+              }}
+            >
+              <History size={15} /> Resume a conversation…
+            </button>
+          )}
         </div>
       </div>
     </div>

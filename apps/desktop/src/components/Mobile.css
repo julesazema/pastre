@@ -202,18 +202,41 @@ button.m-update {
 .m-chip.working .m-chip-count {
   color: var(--working);
 }
-/* The projects' GitHub views, above the sessions. */
-.m-github {
-  margin: 2px 0 6px;
-  padding: 0 4px;
+/* The sessions by project: a heading each, with its GitHub view and a new session in it. */
+.m-project-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  margin: 6px -12px 0;
+  padding: 0 6px 0 16px;
+  background: var(--bg);
+  font-size: 14px;
+  font-weight: 650;
 }
-.m-github .m-badge {
+.m-project-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.m-project-count {
+  color: var(--muted);
+  font-weight: 500;
+}
+.m-project-head .m-icon {
+  position: relative;
+  color: var(--muted);
+}
+.m-project-head .m-badge {
+  position: absolute;
+  top: 7px;
+  right: 7px;
   width: 8px;
   height: 8px;
-  margin-top: 0;
-}
-.m-github:empty {
-  display: none;
+  margin: 0;
 }
 .m-home-tools + .m-list {
   padding-top: 0;
