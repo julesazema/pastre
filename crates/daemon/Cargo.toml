@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-pastre-protocol = { version = "0.3.0", path = "../protocol" }
+pastre-protocol = { version = "0.4.0", path = "../protocol" }
 anyhow = "1.0.105"
 axum = { version = "0.8.9", features = ["ws"] }
 base64ct = { version = "1.8", features = ["alloc"] }
