@@ -343,20 +343,24 @@ async fn a_phone_can_talk_while_a_long_replay_comes() {
     assert!(matches!(recv(&mut ws).await, ServerMsg::Welcome { .. }));
     let (mut tx, mut rx) = ws.split();
     const ASKED: u64 = 400;
+    // Attached again as often: the replay cut short leaves nothing in the next one.
+    const EACH: u64 = 4;
     let talk = tokio::spawn(async move {
         for id in 1..=ASKED {
-            let request = match id % 40 {
+            let request = match id % EACH {
                 1 => Request::Attach { session: session.id, cols: 80, rows: 24, redraw: false },
                 _ => Request::ListSessions,
             };
             let body = Frame::json(&ClientMsg::Request { id, request }).encode_body();
             tx.send(Message::Binary(body.into())).await.unwrap();
-            if id % 40 == 0 {
+            if id % EACH == 0 {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
         }
         tx
     });
+    let mut whole: Vec<u8> = (0..3000).flat_map(|i| format!("{i:01000}\r\n").into_bytes()).collect();
+    whole.extend_from_slice(b"THE-END");
     let (mut answers, mut last) = (0, Vec::new());
     while answers < ASKED || !last.ends_with(b"THE-END") {
         let msg = tokio::time::timeout(Duration::from_secs(10), rx.next()).await.expect("the connection went quiet");
@@ -367,11 +371,15 @@ async fn a_phone_can_talk_while_a_long_replay_comes() {
                 ServerMsg::Event { event: Event::OutputReset { .. } } => last.clear(),
                 _ => {}
             },
-            Frame::Output { data, .. } => last.extend_from_slice(&data),
+            Frame::Output { data, .. } => {
+                let at = last.len();
+                last.extend_from_slice(&data);
+                assert!(whole.get(at..last.len()) == Some(&data[..]), "not what follows at {at}: {} bytes", data.len());
+            }
             Frame::Input { .. } => panic!("input from the daemon"),
         }
     }
-    assert!(last.len() > 3_000_000, "{} bytes", last.len());
+    assert_eq!(last.len(), whole.len());
     let _tx = talk.await.unwrap();
     daemon.stop().await;
 }

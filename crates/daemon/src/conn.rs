@@ -207,10 +207,12 @@ async fn serve<S: AsyncRead + AsyncWrite + Send + 'static>(hub: Arc<Hub>, stream
                     // Output starts only after the reply, so the client knows the attach succeeded.
                     if let (Some((sid, redraw)), true) = (attach, ok) {
                         if let Ok(s) = hub.get(sid) {
-                            let task = tokio::spawn(forward_output(s, out.clone(), redraw));
-                            if let Some(old) = attached.insert(sid, task) {
+                            // Attached again: the last output of the old one must not land in the new replay.
+                            if let Some(old) = attached.remove(&sid) {
                                 old.abort();
+                                let _ = old.await;
                             }
+                            attached.insert(sid, tokio::spawn(forward_output(s, out.clone(), redraw)));
                         }
                     }
                 }
