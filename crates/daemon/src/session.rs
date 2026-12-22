@@ -275,7 +275,9 @@ impl Session {
     /// so a client sees no gap and no duplicate.
     pub fn subscribe(&self) -> (Vec<u8>, broadcast::Receiver<Bytes>) {
         let out = self.output.lock().unwrap();
-        (out.ring.snapshot(), out.tx.subscribe())
+        let (snapshot, rx) = (out.ring.snapshot(), out.tx.subscribe());
+        drop(out);
+        (snapshot.replay(), rx)
     }
 
     /// Writes `parts` one after the other, then Enter. Each part waits for the

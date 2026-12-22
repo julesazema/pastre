@@ -504,7 +504,7 @@ async fn forward_events(hub: Arc<Hub>, out: mpsc::Sender<Frame>) {
     }
 }
 
-/// Clears the client's terminal and replays the scrollback.
+/// Clears the client's terminal and replays what it needs of the output (ring.rs).
 async fn send_replay(s: &Session, out: &mpsc::Sender<Frame>, snapshot: Vec<u8>) -> Result<(), ()> {
     let reset = ServerMsg::Event { event: Event::OutputReset { session: s.id } };
     out.send(Frame::json(&reset)).await.map_err(drop)?;
@@ -546,6 +546,9 @@ async fn forward_output(s: Arc<Session>, out: mpsc::Sender<Frame>, redraw: bool)
             rx = fresh;
             if send_replay(&s, &out, snapshot).await.is_err() {
                 return;
+            }
+            if redraw {
+                s.nudge_redraw();
             }
             continue;
         }

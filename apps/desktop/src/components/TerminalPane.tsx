@@ -11,6 +11,54 @@ import { useApp } from "../store";
 import { terminals } from "../terminals";
 import { themeById } from "../themes";
 
+/** A terminal's hold on the card, given back a while after it is hidden. */
+interface Card {
+  release: () => void;
+  timer?: number;
+}
+
+/** Hidden terminals keep the card this long, the last few only: for tabs gone back and forth between. */
+const KEEP_CARD_MS = 10_000;
+const KEEP_CARDS = 3;
+const keeping = new Set<Card>();
+
+function keepAWhile(card: Card) {
+  keeping.add(card);
+  card.timer = window.setTimeout(() => giveBack(card), KEEP_CARD_MS);
+  for (const oldest of keeping) {
+    if (keeping.size <= KEEP_CARDS) break;
+    giveBack(oldest);
+  }
+}
+
+function giveBack(card: Card) {
+  window.clearTimeout(card.timer);
+  keeping.delete(card);
+  card.release();
+}
+
+/** Draws `t` with WebGL; returns what gives the card back (xterm's DOM renderer takes over). */
+function onTheCard(t: Terminal): () => void {
+  const webgl = new WebglAddon();
+  try {
+    t.loadAddon(webgl);
+  } catch {
+    webgl.dispose();
+    return () => {}; // no WebGL here: the DOM renderer stays
+  }
+  const canvases = [...(t.element?.querySelectorAll<HTMLCanvasElement>(".xterm-screen canvas") ?? [])];
+  let held = true;
+  const release = () => {
+    if (!held) return;
+    held = false;
+    webgl.dispose();
+    // Now, not when the canvas is collected: WebKit allows 16 or so, and takes the oldest back.
+    for (const c of canvases) c.getContext("webgl2")?.getExtension("WEBGL_lose_context")?.loseContext();
+  };
+  webgl.onContextLoss(release);
+  return release;
+}
+
 interface Props {
   id: SessionId;
   visible: boolean;
@@ -20,6 +68,7 @@ export function TerminalPane({ id, visible }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const term = useRef<Terminal | null>(null);
   const fit = useRef<FitAddon | null>(null);
+  const card = useRef<Card | null>(null);
   const epoch = useApp((s) => s.epoch);
 
   // Create the terminal once per session.
@@ -38,21 +87,6 @@ export function TerminalPane({ id, visible }: Props) {
     t.loadAddon(new Unicode11Addon());
     t.unicode.activeVersion = "11";
     t.open(host.current!);
-    let gone = false;
-    const onTheCard = () => {
-      try {
-        const webgl = new WebglAddon();
-        webgl.onContextLoss(() => webgl.dispose()); // falls back to the DOM renderer
-        t.loadAddon(webgl);
-      } catch {
-        // No WebGL here: the DOM renderer is used.
-      }
-    };
-    // Drawn in software, WebGL would go through the CPU too, at twice the DOM renderer's cost.
-    const drawn = renderingNow();
-    if (drawn === null) void rendering().then((r) => !r.software && !gone && onTheCard());
-    else if (!drawn.software) onTheCard();
-
     // Accented keys under IBus (WebKitGTK): every key, even "é", goes through an input
     // method composition. xterm.js sends the text its hidden textarea gained since the
     // composition started, but that textarea keeps every character typed so far and
@@ -108,7 +142,6 @@ export function TerminalPane({ id, visible }: Props) {
 
     const hostEl = host.current!;
     return () => {
-      gone = true;
       hostEl.removeEventListener("compositionstart", onCompositionStart, true);
       textarea?.removeEventListener("compositionend", onCompositionEnd);
       textarea?.removeEventListener("input", onInput);
@@ -116,11 +149,43 @@ export function TerminalPane({ id, visible }: Props) {
       unsink();
       input.dispose();
       request({ method: "detach", params: { session: id } }).catch(() => {});
+      if (card.current) giveBack(card.current);
       t.dispose();
       term.current = null;
       fit.current = null;
     };
   }, [id]);
+
+  // Only a terminal on screen is drawn with the card: a hidden one gives it back after a
+  // while. Drawn in software, WebGL would go through the CPU too, at twice the DOM renderer's cost.
+  useEffect(() => {
+    if (!visible) return;
+    let gone = false;
+    const take = (software: boolean) => {
+      const t = term.current;
+      if (software || gone || !t) return;
+      const kept = card.current;
+      if (kept) {
+        window.clearTimeout(kept.timer);
+        keeping.delete(kept);
+        return;
+      }
+      const release = onTheCard(t);
+      card.current = {
+        release: () => {
+          release();
+          card.current = null;
+        },
+      };
+    };
+    const drawn = renderingNow();
+    if (drawn) take(drawn.software);
+    else void rendering().then((r) => take(r.software));
+    return () => {
+      gone = true;
+      if (card.current) keepAWhile(card.current);
+    };
+  }, [id, visible]);
 
   // Attach (again after every daemon reconnection). Hidden panes keep the session's
   // current size so they don't shrink the PTY; they are fitted when shown.
