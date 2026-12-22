@@ -237,6 +237,17 @@ fn appimage_env_fixes(
     fixes
 }
 
+/// Variables the desktop app set for its own window only (`PASTRE_APP_ENV`, their
+/// names, comma-separated: drawing in software), and that list: kept from the daemon,
+/// so from the sessions and the programs they start.
+pub fn app_only_env() -> Vec<std::ffi::OsString> {
+    let Some(list) = std::env::var_os("PASTRE_APP_ENV") else { return Vec::new() };
+    let mut names: Vec<std::ffi::OsString> =
+        list.to_string_lossy().split(',').filter(|k| !k.is_empty()).map(Into::into).collect();
+    names.push("PASTRE_APP_ENV".into());
+    names
+}
+
 /// Starts the daemon fully detached (own session, reparented to init), logging to
 /// `<state_dir>/daemon.log`.
 pub fn spawn_daemon() -> io::Result<()> {
@@ -252,6 +263,9 @@ pub fn spawn_daemon() -> io::Result<()> {
             Some(v) => cmd.env(key, v),
             None => cmd.env_remove(key),
         };
+    }
+    for key in app_only_env() {
+        cmd.env_remove(key);
     }
     // SAFETY: only async-signal-safe calls (fork, _exit, setsid) between fork and exec.
     unsafe {

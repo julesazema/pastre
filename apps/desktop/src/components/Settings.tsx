@@ -11,7 +11,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import { agyHooks, getSettings, setSettings, shellSetting, usage } from "../daemon";
+import { agyHooks, getSettings, renderingNow, restartApp, setSettings, shellSetting, usage } from "../daemon";
 import { AGENT_LABEL, type AgentKind, type AppSettings, type ShellSetting, type UpdateState } from "../protocol";
 import { IS_DESKTOP, phoneView, setPhoneView, type PhoneView } from "../platform";
 import { useApp } from "../store";
@@ -322,17 +322,52 @@ export function Settings() {
             </Group>
           </>
         );
-      case "window":
+      case "window": {
+        const drawn = renderingNow();
         return (
-          <Group>
-            <CheckRow
-              label="Closing the window keeps Pastre in the tray"
-              hint="sessions always keep running in the daemon either way"
-              checked={settings.close_to_tray}
-              onChange={(v) => change({ close_to_tray: v })}
-            />
-          </Group>
+          <>
+            <Group>
+              <CheckRow
+                label="Closing the window keeps Pastre in the tray"
+                hint="sessions always keep running in the daemon either way"
+                checked={settings.close_to_tray}
+                onChange={(v) => change({ close_to_tray: v })}
+              />
+            </Group>
+            <Group
+              title="Drawing"
+              note={
+                <>
+                  Turn it off if Pastre stops while another program fills the graphics card, such as a local AI model:
+                  the window is then drawn by the processor. After a crash, Pastre starts once without the card on its
+                  own.
+                </>
+              }
+            >
+              <CheckRow
+                label="Draw with the graphics card"
+                hint="applies when Pastre starts again"
+                checked={settings.gpu}
+                onChange={(v) => change({ gpu: v })}
+              />
+              {drawn && drawn.software === settings.gpu && (
+                <div className="settings-item">
+                  <ItemText
+                    label={
+                      drawn.software
+                        ? drawn.why === "crash"
+                          ? "Drawn without the card since the last crash"
+                          : "Drawn without the card until Pastre restarts"
+                        : "Drawn with the card until Pastre restarts"
+                    }
+                  />
+                  <button onClick={() => restartApp().catch((e) => setError(String(e)))}>Restart now</button>
+                </div>
+              )}
+            </Group>
+          </>
         );
+      }
       case "usage":
         return (
           <Group

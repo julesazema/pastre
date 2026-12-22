@@ -257,6 +257,33 @@ export function setVisibleSessions(sessions: SessionId[]): Promise<void> {
   return IS_DESKTOP ? invoke("set_visible_sessions", { sessions }) : Promise.resolve();
 }
 
+/** How the window is drawn (src-tauri/src/rendering.rs); a browser draws as it likes. */
+export interface Rendering {
+  software: boolean;
+  /** Why without the graphics card: Settings say so, or the last run crashed. */
+  why: "setting" | "crash" | null;
+}
+
+const ON_THE_CARD: Rendering = { software: false, why: null };
+let drawn: Rendering | null = IS_DESKTOP ? null : ON_THE_CARD;
+const asked: Promise<Rendering> = IS_DESKTOP
+  ? invoke<Rendering>("rendering").catch(() => ON_THE_CARD).then((r) => (drawn = r))
+  : Promise.resolve(ON_THE_CARD);
+
+export function rendering(): Promise<Rendering> {
+  return asked;
+}
+
+/** The same once known (asked at startup, so before any terminal): null before. */
+export function renderingNow(): Rendering | null {
+  return drawn;
+}
+
+/** Quits and starts again (Settings take effect, an update is opened). */
+export function restartApp(): Promise<void> {
+  return invoke("restart_app");
+}
+
 /** In a browser, the few app settings that apply there are kept in the browser. */
 const WEB_SETTINGS_KEY = "pastre.webSettings";
 const WEB_DEFAULTS: AppSettings = {
@@ -268,6 +295,7 @@ const WEB_DEFAULTS: AppSettings = {
   tray_hint_shown: true,
   editor: "",
   usage_hidden: [],
+  gpu: true,
 };
 
 export async function getSettings(): Promise<AppSettings> {

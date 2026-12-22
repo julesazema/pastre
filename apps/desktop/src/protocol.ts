@@ -696,6 +696,8 @@ export interface AppSettings {
   editor: string;
   /** Agents whose usage is not shown in the sidebar (all shown by default). */
   usage_hidden: AgentKind[];
+  /** The window is drawn with the graphics card, else by the processor (from the next start). */
+  gpu: boolean;
 }
 
 /** The shell that shell sessions start: `chosen`, else `login` (the login shell). */

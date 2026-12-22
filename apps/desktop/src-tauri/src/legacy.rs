@@ -9,7 +9,7 @@ use std::{fs, path::PathBuf};
 const OLD_ID: &str = "dev.agentshub.desktop";
 const NEW_ID: &str = "app.pastre.desktop";
 
-fn user_dir(xdg: &str, home: &str) -> Option<PathBuf> {
+pub(crate) fn user_dir(xdg: &str, home: &str) -> Option<PathBuf> {
     std::env::var_os(xdg)
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)

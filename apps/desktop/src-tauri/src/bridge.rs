@@ -291,7 +291,7 @@ pub fn set_settings(bridge: State<'_, Bridge>, settings: AppSettings) -> Result<
 /// Starts `argv` detached (reaped from a thread). False if it could not start.
 fn launch_detached(argv: &[String]) -> bool {
     let Some((program, args)) = argv.split_first() else { return false };
-    let spawned = std::process::Command::new(program)
+    let spawned = crate::rendering::for_child(&mut std::process::Command::new(program))
         .args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
@@ -392,7 +392,7 @@ pub fn open_url(url: String) -> Result<(), String> {
         return Err(format!("not a web address: {url}"));
     }
     for cmd in [&["xdg-open"][..], &["gio", "open"]] {
-        let spawned = std::process::Command::new(cmd[0])
+        let spawned = crate::rendering::for_child(&mut std::process::Command::new(cmd[0]))
             .args(&cmd[1..])
             .arg(&url)
             .stdin(std::process::Stdio::null())
@@ -419,7 +419,7 @@ pub fn open_folder(path: String) -> Result<(), String> {
     #[cfg(not(target_os = "macos"))]
     let openers: &[&[&str]] = &[&["xdg-open"], &["gio", "open"]];
     for cmd in openers {
-        let spawned = std::process::Command::new(cmd[0])
+        let spawned = crate::rendering::for_child(&mut std::process::Command::new(cmd[0]))
             .args(&cmd[1..])
             .arg(dir)
             .stdin(std::process::Stdio::null())

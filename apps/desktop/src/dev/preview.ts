@@ -739,6 +739,7 @@ const settings = {
   tray_hint_shown: true,
   editor: "",
   usage_hidden: [],
+  gpu: true,
 };
 
 (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {

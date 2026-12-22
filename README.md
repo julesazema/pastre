@@ -71,7 +71,7 @@ cd apps/desktop && npm install && npx tauri dev
 npm test                              # UI logic tests (split-pane layout), from apps/desktop
 ```
 
-Closing the window keeps Pastre in the tray (configurable in Settings); quitting from the tray menu leaves the sessions running in the daemon, and the next launch reattaches to them. Desktop notifications tell you when an agent finishes or waits for you; click one to open the session. If the window stays blank on Wayland, try `WEBKIT_DISABLE_DMABUF_RENDERER=1 npx tauri dev`.
+Closing the window keeps Pastre in the tray (configurable in Settings); quitting from the tray menu leaves the sessions running in the daemon, and the next launch reattaches to them. Desktop notifications tell you when an agent finishes or waits for you; click one to open the session. The window is drawn with the graphics card; on NVIDIA, WebKit's DMABUF renderer is always off. If Pastre stops while another program fills the card (a local AI model), Settings → Window → Drawing turns the card off: the window is then drawn by the processor. After a crash, Pastre starts once that way on its own and says so; the sessions and what they start still use the card.
 
 ## Remote access (phone, other computers)
 

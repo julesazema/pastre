@@ -18,5 +18,9 @@ notify-rust = "4.19.0"
 tauri-plugin-single-instance = "2"
 serde = { version = "1.0.230", features = ["derive"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# The one wry uses: to see the window's page process die (rendering.rs).
+webkit2gtk = { version = "3.1", features = ["v2_20"] }
+
 [dev-dependencies]
 uuid = "1.29.3"

@@ -6,16 +6,18 @@ mod install;
 mod legacy;
 mod notices;
 mod notify;
+mod rendering;
 mod settings;
 mod tray;
 mod updates;
 
-use tauri::{Manager, WindowEvent};
+use tauri::{Manager, RunEvent, WindowEvent};
 
 fn main() {
     legacy::migrate();
     install::prepare_daemon_binaries();
-    tauri::Builder::default()
+    rendering::choose(&settings::load(settings::config_path().as_deref()));
+    let app = tauri::Builder::default()
         // Must come first: a second launch shows the running window instead.
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| bridge::show_main(app)))
         .plugin(tauri_plugin_dialog::init())
@@ -27,6 +29,8 @@ fn main() {
                 eprintln!("Pastre: tray icon unavailable: {e}");
             }
             app.state::<bridge::Bridge>().start(app.handle());
+            rendering::started();
+            rendering::watch_page(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -51,8 +55,14 @@ fn main() {
             bridge::open_url,
             bridge::open_file,
             bridge::reveal_file,
-            updates::restart_app
+            updates::restart_app,
+            rendering::rendering
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Pastre");
+        .build(tauri::generate_context!())
+        .expect("error while starting Pastre");
+    app.run(|_, event| {
+        if let RunEvent::Exit = event {
+            rendering::ended();
+        }
+    });
 }

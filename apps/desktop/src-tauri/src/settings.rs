@@ -21,6 +21,8 @@ pub struct AppSettings {
     pub editor: String,
     /// Agents whose usage the sidebar does not show ("claude", "agy"); empty: all.
     pub usage_hidden: Vec<String>,
+    /// The window is drawn with the graphics card (else by the processor: rendering.rs).
+    pub gpu: bool,
 }
 
 impl Default for AppSettings {
@@ -34,12 +36,18 @@ impl Default for AppSettings {
             tray_hint_shown: false,
             editor: String::new(),
             usage_hidden: Vec::new(),
+            gpu: true,
         }
     }
 }
 
 pub fn path(app: &AppHandle) -> Option<PathBuf> {
     app.path().app_config_dir().ok().map(|d| d.join("settings.json"))
+}
+
+/// The same file before Tauri starts (its config directory is named after the identifier).
+pub fn config_path() -> Option<PathBuf> {
+    crate::legacy::user_dir("XDG_CONFIG_HOME", ".config").map(|d| d.join("app.pastre.desktop/settings.json"))
 }
 
 pub fn load(path: Option<&Path>) -> AppSettings {

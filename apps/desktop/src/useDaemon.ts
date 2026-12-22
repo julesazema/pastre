@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { connectBridge, onBridgeEvent, request } from "./daemon";
+import { connectBridge, onBridgeEvent, rendering, request } from "./daemon";
 import { IS_DESKTOP } from "./platform";
 import { sessionInView, useApp } from "./store";
 import { followNotifications, registerServiceWorker } from "./web/push";
@@ -16,6 +16,15 @@ export function useDaemon() {
     if (IS_DESKTOP) return;
     void registerServiceWorker();
     return followNotifications();
+  }, []);
+  // Said once: Pastre had stopped, so it now draws in software (src-tauri/src/rendering.rs).
+  useEffect(() => {
+    void rendering().then((r) => {
+      if (r.why !== "crash") return;
+      const text = "Pastre had stopped: until it restarts, it draws without the graphics card.";
+      const settings = { label: "Settings", run: () => useApp.setState({ settingsOpen: true }) };
+      useApp.setState({ toast: { text, action: settings } });
+    });
   }, []);
   useAttentionAck();
 }

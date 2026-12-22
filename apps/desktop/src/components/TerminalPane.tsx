@@ -5,7 +5,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { copyText, pasteText } from "../clipboard";
 import { IS_DESKTOP } from "../platform";
-import { request, sendInput, setOutputSink } from "../daemon";
+import { rendering, renderingNow, request, sendInput, setOutputSink } from "../daemon";
 import type { SessionId } from "../protocol";
 import { useApp } from "../store";
 import { terminals } from "../terminals";
@@ -38,13 +38,20 @@ export function TerminalPane({ id, visible }: Props) {
     t.loadAddon(new Unicode11Addon());
     t.unicode.activeVersion = "11";
     t.open(host.current!);
-    try {
-      const webgl = new WebglAddon();
-      webgl.onContextLoss(() => webgl.dispose()); // falls back to the DOM renderer
-      t.loadAddon(webgl);
-    } catch {
-      // No WebGL here: the DOM renderer is used.
-    }
+    let gone = false;
+    const onTheCard = () => {
+      try {
+        const webgl = new WebglAddon();
+        webgl.onContextLoss(() => webgl.dispose()); // falls back to the DOM renderer
+        t.loadAddon(webgl);
+      } catch {
+        // No WebGL here: the DOM renderer is used.
+      }
+    };
+    // Drawn in software, WebGL would go through the CPU too, at twice the DOM renderer's cost.
+    const drawn = renderingNow();
+    if (drawn === null) void rendering().then((r) => !r.software && !gone && onTheCard());
+    else if (!drawn.software) onTheCard();
 
     // Accented keys under IBus (WebKitGTK): every key, even "é", goes through an input
     // method composition. xterm.js sends the text its hidden textarea gained since the
@@ -101,6 +108,7 @@ export function TerminalPane({ id, visible }: Props) {
 
     const hostEl = host.current!;
     return () => {
+      gone = true;
       hostEl.removeEventListener("compositionstart", onCompositionStart, true);
       textarea?.removeEventListener("compositionend", onCompositionEnd);
       textarea?.removeEventListener("input", onInput);

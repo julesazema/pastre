@@ -42,5 +42,6 @@ fn owned_by_pacman() -> bool {
 /// Starts the app again, into the version an update installed.
 #[tauri::command]
 pub fn restart_app(app: AppHandle) {
+    crate::rendering::ended();
     app.restart();
 }
