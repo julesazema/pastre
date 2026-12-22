@@ -4,7 +4,7 @@
 // when the view says how (`MarkdownFiles`).
 
 import { Check, Copy } from "lucide-react";
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useState, type ReactNode } from "react";
 import { looksLikeFile, parseBlocks, type Block } from "../markdown";
 
 /** Opens a file named in the text (as written: relative or absolute, maybe with `:line`). */
@@ -18,6 +18,11 @@ function FileLink({ path, children }: { path: string; children: ReactNode }) {
       {children}
     </button>
   );
+}
+
+/** A link's text, with its inline code (files named there are not links of their own). */
+function label(text: string): ReactNode[] {
+  return text.split(/`([^`]+)`/).map((part, i) => (i % 2 ? <code key={i}>{part}</code> : part));
 }
 
 /** Inline code, bold, italics and links. */
@@ -44,16 +49,16 @@ export function inline(text: string, key = ""): ReactNode[] {
     else if (/^https?:\/\//.test(m[6]))
       out.push(
         <a key={k} href={m[6]} target="_blank" rel="noreferrer noopener">
-          {m[5]}
+          {label(m[5])}
         </a>,
       );
     else if (looksLikeFile(m[6]))
       out.push(
         <FileLink key={k} path={m[6]}>
-          {m[5]}
+          {label(m[5])}
         </FileLink>,
       );
-    else out.push(m[5]);
+    else out.push(<Fragment key={k}>{label(m[5])}</Fragment>);
     last = m.index + m[0].length;
   }
   if (last < text.length) out.push(text.slice(last));

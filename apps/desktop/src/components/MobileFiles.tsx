@@ -18,7 +18,9 @@ import { gitChanges, gitDiff, listDir, openVideo, readFile, readPicture, session
 import { baseName, tildePath } from "../format";
 import type { DirEntry, SessionFolder, SessionInfo } from "../protocol";
 import { mentionFor, relativeTo } from "../terminals";
+import { markdownFile } from "../markdown";
 import { badge } from "./FilesPanel";
+import { Markdown, MarkdownFiles } from "./Markdown";
 import { PdfBody } from "./MobilePdf";
 
 function errorText(e: unknown): string {
@@ -44,8 +46,13 @@ function isVideo(path: string): boolean {
   return /\.(mp4|m4v|mov|webm|mkv|ogv|3gp)$/i.test(path);
 }
 
+/** Files that can be read laid out, besides as their text. */
+function isMarkdown(path: string): boolean {
+  return /\.(md|mdx|markdown)$/i.test(path);
+}
+
 function FileIcon({ path }: { path: string }) {
-  const Icon = isPicture(path) ? FileImage : isPdf(path) ? FileText : isVideo(path) ? FileVideo : File;
+  const Icon = isPicture(path) ? FileImage : isPdf(path) ? FileText : isVideo(path) ? FileVideo : isMarkdown(path) ? FileText : File;
   return <Icon size={15} className="muted" />;
 }
 
@@ -282,25 +289,52 @@ export function resolveFile(cwd: string, named: string): string {
   return join(cwd, path);
 }
 
+/** `named` in the Markdown file `from`, as a path: beside that file, as links go, else from
+ *  the session's folder, as agents and READMEs name files. */
+async function findNamed(from: string, cwd: string, named: string): Promise<string> {
+  const [beside, inSession] = [parent(from), cwd].map((dir) => {
+    const parts: string[] = [];
+    for (const part of resolveFile(dir, named).split("/")) {
+      if (part === "..") parts.pop();
+      else if (part && part !== ".") parts.push(part);
+    }
+    return `/${parts.join("/")}`;
+  });
+  if (beside === inSession) return beside;
+  const there = await listDir(parent(beside)).then(
+    ({ entries }) => entries.some((e) => e.name === baseName(beside)),
+    () => false,
+  );
+  return there ? beside : inSession;
+}
+
 export function FileView({
   info,
   path,
   changed,
+  depth = 0,
   onClose,
   onMention,
 }: {
   info: SessionInfo;
   path: string;
+  /** Opened from a link in another file: how many are under it. */
+  depth?: number;
   changed: boolean;
   onClose: () => void;
   onMention?: (text: string) => void;
 }) {
-  const close = useBackLayer("file", onClose);
+  const close = useBackLayer(depth ? `file${depth}` : "file", onClose);
   const picture = isPicture(path);
   const pdf = isPdf(path);
   const video = isVideo(path);
+  const markdown = isMarkdown(path);
   // Their diff says only that their bytes changed: the picture, the pages or the video come first.
-  const [mode, setMode] = useState<"diff" | "text">(changed && !picture && !pdf && !video ? "diff" : "text");
+  const [mode, setMode] = useState<"diff" | "read" | "text">(
+    changed && !picture && !pdf && !video ? "diff" : markdown ? "read" : "text",
+  );
+  /** A file named in this one, opened over it. */
+  const [linked, setLinked] = useState<string | null>(null);
   const [diff, setDiff] = useState<{ diff: string; truncated: boolean } | { error: string } | null>(null);
   const [file, setFile] = useState<{ text: string | null; size: number; truncated: boolean } | { error: string } | null>(
     null,
@@ -312,7 +346,7 @@ export function FileView({
         .then(setDiff)
         .catch((e) => setDiff({ error: errorText(e) }));
     }
-    if (mode === "text" && file === null && !picture && !pdf && !video) {
+    if (mode !== "diff" && file === null && !picture && !pdf && !video) {
       readFile(path)
         .then(setFile)
         .catch((e) => setFile({ error: errorText(e) }));
@@ -341,12 +375,20 @@ export function FileView({
         <button role="tab" aria-selected={mode === "diff"} className={mode === "diff" ? "on" : ""} onClick={() => setMode("diff")}>
           Changes
         </button>
+        {markdown && (
+          <button role="tab" aria-selected={mode === "read"} className={mode === "read" ? "on" : ""} onClick={() => setMode("read")}>
+            Read
+          </button>
+        )}
         <button role="tab" aria-selected={mode === "text"} className={mode === "text" ? "on" : ""} onClick={() => setMode("text")}>
-          {picture ? "Picture" : pdf ? "PDF" : video ? "Video" : "File"}
+          {picture ? "Picture" : pdf ? "PDF" : video ? "Video" : markdown ? "Source" : "File"}
         </button>
       </div>
       <main className="m-code-scroll">
         {mode === "diff" && <DiffBody diff={diff} />}
+        {mode === "read" && (
+          <MarkdownBody file={file} onOpenFile={(named) => findNamed(path, info.cwd, named).then(setLinked)} />
+        )}
         {mode === "text" &&
           (picture ? (
             <PictureBody path={path} />
@@ -358,6 +400,15 @@ export function FileView({
             <TextBody file={file} />
           ))}
       </main>
+      {linked && (
+        <FileView
+          info={info}
+          path={linked}
+          depth={depth + 1}
+          changed={(info.touched_files ?? []).includes(linked)}
+          onClose={() => setLinked(null)}
+        />
+      )}
     </div>
   );
 }
@@ -424,6 +475,26 @@ function TextBody({ file }: { file: { text: string | null; size: number; truncat
         <p className="m-empty">The file is long: only its beginning is shown.</p>
       )}
     </>
+  );
+}
+
+/** A Markdown file laid out. The files it names open over it. */
+function MarkdownBody({ file, onOpenFile }: {
+  file: { text: string | null; size: number; truncated: boolean } | { error: string } | null;
+  onOpenFile: (named: string) => void;
+}) {
+  if (file === null || "error" in file || file.text === null) return <TextBody file={file} />;
+  const lines = file.text.split("\n");
+  const cut = lines.length > LINES_SHOWN;
+  const text = markdownFile(cut ? lines.slice(0, LINES_SHOWN).join("\n") : file.text);
+  if (!text) return <p className="m-empty">Nothing to read in this file.</p>;
+  return (
+    <div className="m-doc">
+      <MarkdownFiles.Provider value={onOpenFile}>
+        <Markdown text={text} />
+      </MarkdownFiles.Provider>
+      {(file.truncated || cut) && <p className="m-empty">The file is long: only its beginning is shown.</p>}
+    </div>
   );
 }
 

@@ -147,6 +147,16 @@ export function looksLikeFile(text: string): boolean {
   return NAMED_FILE.test(path);
 }
 
+/** A Markdown file, ready to show: its front matter (settings between `---` at the very top) as
+ * a code block, and without what is not shown (`plainMarkdown`). */
+export function markdownFile(text: string): string {
+  const src = text.replace(/^\uFEFF/, "").replace(/\r\n/g, "\n");
+  const front = /^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/.exec(src);
+  // A rule at the top is no front matter: that has `name: value` first.
+  if (!front || !/^\s*(#.*\n\s*)*[\w-]+:/.test(front[1])) return plainMarkdown(src);
+  return `\`\`\`yaml\n${front[1]}\n\`\`\`\n\n${plainMarkdown(src.slice(front[0].length))}`.trim();
+}
+
 /** GitHub's Markdown without what is not shown here: comments, pictures, HTML tags (their text
  * stays). Code is left as it is: `Vec<u8>` is no tag. */
 export function plainMarkdown(text: string): string {

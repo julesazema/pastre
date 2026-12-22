@@ -1,7 +1,7 @@
 // Run with `npm test`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { looksLikeFile, parseBlocks, plainMarkdown } from "./markdown.ts";
+import { looksLikeFile, markdownFile, parseBlocks, plainMarkdown } from "./markdown.ts";
 
 test("splits an answer into blocks", () => {
   const text = [
@@ -59,6 +59,12 @@ test("GitHub's Markdown without its HTML, code left as it is", () => {
     plainMarkdown(text),
     "Title\n\n `GET ?after=<cursor>` bold\n\n```ts\nconst a: Vec<u8> = <T>x; <!-- kept -->\n```\nend",
   );
+});
+
+test("a file's front matter is shown as code, a rule at the top is not", () => {
+  assert.equal(markdownFile("---\r\nname: a\r\nb: <x>\r\n---\r\n# T\r\n"), "```yaml\nname: a\nb: <x>\n```\n\n# T");
+  assert.equal(markdownFile("---\nSome text\n---\nmore"), "---\nSome text\n---\nmore");
+  assert.equal(markdownFile("# T\n\n---\na: b\n---"), "# T\n\n---\na: b\n---");
 });
 
 test("tasks, done or not, nested ones too", () => {

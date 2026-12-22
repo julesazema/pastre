@@ -897,6 +897,24 @@ button.m-update {
   font-size: 12px;
   text-align: center;
 }
+/* A Markdown file, to read. */
+.m-doc {
+  padding: 14px 16px 32px;
+  font-size: 15px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.m-doc .md-h1 {
+  font-size: 22px;
+}
+.m-doc .md-h2 {
+  font-size: 18px;
+}
+/* Files are often wrapped at 80 columns: their lines are joined, as in paragraphs. */
+.m-doc .md li,
+.m-doc .md-quote {
+  white-space: normal;
+}
 .m-video-view {
   padding: 12px;
 }
