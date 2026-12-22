@@ -456,6 +456,14 @@ export async function readPdf(path: string, signal: AbortSignal, onProgress: (do
   return bytes;
 }
 
+/** Where this device's player streams a video from (only in a browser, over remote access). */
+export async function openVideo(path: string): Promise<{ url: string; size: number }> {
+  const reply = await request({ method: "open_video", params: { path } });
+  if (reply.kind === "error") throw new Error(reply.message);
+  if (reply.kind !== "video") throw new Error("unexpected reply to open_video");
+  return { url: reply.url, size: reply.size };
+}
+
 /** A file's uncommitted changes, as a unified diff ("" when unchanged). */
 export async function gitDiff(path: string): Promise<{ diff: string; truncated: boolean }> {
   const reply = await request({ method: "git_diff", params: { path } });

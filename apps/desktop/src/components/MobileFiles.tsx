@@ -9,11 +9,12 @@ import {
   File,
   FileImage,
   FileText,
+  FileVideo,
   Folder,
   RefreshCw,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { gitChanges, gitDiff, listDir, readFile, readPicture, sessionFolders } from "../daemon";
+import { gitChanges, gitDiff, listDir, openVideo, readFile, readPicture, sessionFolders } from "../daemon";
 import { baseName, tildePath } from "../format";
 import type { DirEntry, SessionFolder, SessionInfo } from "../protocol";
 import { mentionFor, relativeTo } from "../terminals";
@@ -38,8 +39,13 @@ function isPdf(path: string): boolean {
   return /\.pdf$/i.test(path);
 }
 
+/** Files played as videos (by name; the daemon checks the content). */
+function isVideo(path: string): boolean {
+  return /\.(mp4|m4v|mov|webm|mkv|ogv|3gp)$/i.test(path);
+}
+
 function FileIcon({ path }: { path: string }) {
-  const Icon = isPicture(path) ? FileImage : isPdf(path) ? FileText : File;
+  const Icon = isPicture(path) ? FileImage : isPdf(path) ? FileText : isVideo(path) ? FileVideo : File;
   return <Icon size={15} className="muted" />;
 }
 
@@ -292,8 +298,9 @@ export function FileView({
   const close = useBackLayer("file", onClose);
   const picture = isPicture(path);
   const pdf = isPdf(path);
-  // Their diff says only that their bytes changed: the picture or the pages come first.
-  const [mode, setMode] = useState<"diff" | "text">(changed && !picture && !pdf ? "diff" : "text");
+  const video = isVideo(path);
+  // Their diff says only that their bytes changed: the picture, the pages or the video come first.
+  const [mode, setMode] = useState<"diff" | "text">(changed && !picture && !pdf && !video ? "diff" : "text");
   const [diff, setDiff] = useState<{ diff: string; truncated: boolean } | { error: string } | null>(null);
   const [file, setFile] = useState<{ text: string | null; size: number; truncated: boolean } | { error: string } | null>(
     null,
@@ -305,12 +312,12 @@ export function FileView({
         .then(setDiff)
         .catch((e) => setDiff({ error: errorText(e) }));
     }
-    if (mode === "text" && file === null && !picture && !pdf) {
+    if (mode === "text" && file === null && !picture && !pdf && !video) {
       readFile(path)
         .then(setFile)
         .catch((e) => setFile({ error: errorText(e) }));
     }
-  }, [mode, path, diff, file, picture, pdf]);
+  }, [mode, path, diff, file, picture, pdf, video]);
 
   const rel = relativeTo(info.cwd, path) ?? path;
 
@@ -335,12 +342,21 @@ export function FileView({
           Changes
         </button>
         <button role="tab" aria-selected={mode === "text"} className={mode === "text" ? "on" : ""} onClick={() => setMode("text")}>
-          {picture ? "Picture" : pdf ? "PDF" : "File"}
+          {picture ? "Picture" : pdf ? "PDF" : video ? "Video" : "File"}
         </button>
       </div>
       <main className="m-code-scroll">
         {mode === "diff" && <DiffBody diff={diff} />}
-        {mode === "text" && (picture ? <PictureBody path={path} /> : pdf ? <PdfBody path={path} /> : <TextBody file={file} />)}
+        {mode === "text" &&
+          (picture ? (
+            <PictureBody path={path} />
+          ) : pdf ? (
+            <PdfBody path={path} />
+          ) : video ? (
+            <VideoBody path={path} />
+          ) : (
+            <TextBody file={file} />
+          ))}
       </main>
     </div>
   );
@@ -411,6 +427,68 @@ function TextBody({ file }: { file: { text: string | null; size: number; truncat
   );
 }
 
+function fileSize(size: number): string {
+  return size < 1024 * 1024 ? `${Math.ceil(size / 1024)} KB` : `${(size / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/** A video in the phone's own player, streamed as it plays. */
+function VideoBody({ path }: { path: string }) {
+  const [state, setState] = useState<{ url: string; src: string; size: number } | { error: string } | null>(null);
+  const [natural, setNatural] = useState<{ w: number; h: number } | null>(null);
+  const [tries, setTries] = useState(0);
+  /** Where it was, to go on from there after a lost connection. */
+  const at = useRef(0);
+
+  useEffect(() => {
+    let stopped = false;
+    setState(null);
+    openVideo(path)
+      // iOS shows no picture before playing unless asked for a moment of the video. Set once:
+      // a new address would start the player over.
+      .then(({ url, size }) => !stopped && setState({ url, size, src: `${url}#t=${Math.max(0.001, at.current)}` }))
+      .catch((e) => !stopped && setState({ error: errorText(e) }));
+    return () => {
+      stopped = true;
+    };
+  }, [path, tries]);
+
+  /** The player says little of what went wrong: ask whether the file still comes. */
+  const failed = async (url: string) => {
+    const comes = await fetch(url, { method: "HEAD" }).then((r) => r.ok, () => false);
+    setState((now) =>
+      now && "url" in now && now.url === url
+        ? { error: comes ? "This device can't play this video's format." : "The video stopped coming from the computer." }
+        : now,
+    );
+  };
+
+  if (state === null) return <p className="m-empty">Opening the video…</p>;
+  if ("error" in state)
+    return (
+      <div className="m-empty">
+        <p>{state.error}</p>
+        <button onClick={() => setTries(tries + 1)}>Try again</button>
+      </div>
+    );
+  return (
+    <div className="m-video-view">
+      <video
+        src={state.src}
+        controls
+        playsInline
+        preload="metadata"
+        onLoadedMetadata={(e) => setNatural({ w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight })}
+        onTimeUpdate={(e) => (at.current = e.currentTarget.currentTime)}
+        onError={() => failed(state.url)}
+      />
+      <p className="m-picture-info">
+        {natural && natural.w > 0 && `${natural.w} × ${natural.h} · `}
+        {fileSize(state.size)}
+      </p>
+    </div>
+  );
+}
+
 /** A picture, fitted to the screen; a tap shows it at its own size (scrolling). */
 function PictureBody({ path }: { path: string }) {
   const [state, setState] = useState<{ url: string; size: number } | { error: string } | null>(null);
@@ -445,7 +523,7 @@ function PictureBody({ path }: { path: string }) {
       />
       <p className="m-picture-info">
         {natural && `${natural.w} × ${natural.h} · `}
-        {state.size < 1024 * 1024 ? `${Math.ceil(state.size / 1024)} KB` : `${(state.size / 1024 / 1024).toFixed(1)} MB`}
+        {fileSize(state.size)}
         {" · "}
         {zoomed ? "tap to fit" : "tap for full size"}
       </p>

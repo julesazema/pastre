@@ -897,6 +897,17 @@ button.m-update {
   font-size: 12px;
   text-align: center;
 }
+.m-video-view {
+  padding: 12px;
+}
+.m-video-view video {
+  display: block;
+  max-width: 100%;
+  /* Its controls stay on screen, also for a video filmed upright. */
+  max-height: 70dvh;
+  margin: 0 auto;
+  background: #000;
+}
 /* A PDF's pages. Every length follows --zoom, so a zoom keeps its place (MobilePdf.tsx). */
 .m-pdf {
   --zoom: 1;

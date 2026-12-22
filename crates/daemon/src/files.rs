@@ -195,6 +195,42 @@ pub fn read_pdf(path: &Path, from: u64) -> Result<(Vec<u8>, u64)> {
     Ok((bytes, size))
 }
 
+/// The MIME type of a video a browser may play, from its first bytes.
+pub fn video_mime(bytes: &[u8]) -> Option<&'static str> {
+    let at = |i: usize, sig: &[u8]| bytes.get(i..i + sig.len()) == Some(sig);
+    if at(4, b"ftyp") {
+        // The same container holds pictures (AVIF, HEIC).
+        let picture = [&b"avif"[..], b"avis", b"heic", b"heix", b"mif1", b"msf1"].iter().any(|brand| at(8, brand));
+        if picture {
+            None
+        } else if at(8, b"qt  ") {
+            Some("video/quicktime")
+        } else {
+            Some("video/mp4")
+        }
+    } else if [&b"moov"[..], b"mdat", b"wide"].iter().any(|atom| at(4, atom)) {
+        Some("video/quicktime") // older files say no more
+    } else if at(0, b"\x1a\x45\xdf\xa3") {
+        let webm = bytes[..bytes.len().min(64)].windows(4).any(|w| w == b"webm");
+        Some(if webm { "video/webm" } else { "video/x-matroska" })
+    } else if at(0, b"OggS") {
+        Some("video/ogg")
+    } else {
+        None
+    }
+}
+
+/// Checks that `path` is a video: its MIME type and size.
+pub fn check_video(path: &Path) -> Result<(&'static str, u64)> {
+    let meta = std::fs::metadata(path).with_context(|| format!("opening {}", path.display()))?;
+    anyhow::ensure!(meta.is_file(), "{} is not a file", path.display());
+    let mut start = Vec::new();
+    let file = std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    file.take(64).read_to_end(&mut start)?;
+    let mime = video_mime(&start).context("not a video this view can play")?;
+    Ok((mime, meta.len()))
+}
+
 /// The uncommitted changes of `path` (a file) as a unified diff against `HEAD`,
 /// staged and not; an untracked file shows as all added. Empty when unchanged.
 pub fn file_diff(path: &Path) -> Result<(String, bool)> {
@@ -347,6 +383,22 @@ mod tests {
         std::fs::write(&text, "just text").unwrap();
         assert!(read_picture(&text).unwrap_err().to_string().contains("not a picture"));
         assert!(read_picture(dir.path()).is_err());
+    }
+
+    #[test]
+    fn knows_videos_by_their_bytes() {
+        assert_eq!(video_mime(b"\0\0\0\x20ftypisom\0\0\x02\0"), Some("video/mp4"));
+        assert_eq!(video_mime(b"\0\0\0\x14ftypqt  \0\0\0\0"), Some("video/quicktime"));
+        assert_eq!(video_mime(b"\x1a\x45\xdf\xa3\x9f\x42\x86\x81\x01\x42\x82\x84webm"), Some("video/webm"));
+        assert_eq!(video_mime(b"\x1a\x45\xdf\xa3\xa3\x42\x82\x88matroska"), Some("video/x-matroska"));
+        assert_eq!(video_mime(b"\0\0\0\x20ftypavif"), None, "a picture");
+        assert_eq!(video_mime(b"text"), None);
+
+        let dir = tempfile::tempdir().unwrap();
+        let text = dir.path().join("a.mp4");
+        std::fs::write(&text, "just text").unwrap();
+        assert!(check_video(&text).unwrap_err().to_string().contains("not a video"));
+        assert!(check_video(dir.path()).is_err());
     }
 
     #[test]

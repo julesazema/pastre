@@ -383,3 +383,55 @@ async fn a_phone_can_talk_while_a_long_replay_comes() {
     let _tx = talk.await.unwrap();
     daemon.stop().await;
 }
+
+/// GET `path` (with a `Range`): the status, its Content-Range and the body.
+async fn get(port: u16, path: &str, range: Option<&str>) -> (u16, Option<String>, Vec<u8>) {
+    let mut request = reqwest::Client::new().get(format!("http://127.0.0.1:{port}{path}"));
+    if let Some(range) = range {
+        request = request.header("range", range);
+    }
+    let response = request.send().await.unwrap();
+    let content_range = response.headers().get("content-range").map(|v| v.to_str().unwrap().to_string());
+    (response.status().as_u16(), content_range, response.bytes().await.unwrap().to_vec())
+}
+
+#[tokio::test]
+async fn a_paired_device_plays_a_video_by_ranges() {
+    let daemon = TestDaemon::start_in(tempfile::tempdir().unwrap()).await;
+    let local = daemon.local().await;
+    let port = remote(&local, RemoteAction::Enable { port: Some(0) }).await.port;
+    let code = remote(&local, RemoteAction::Pair).await.pairing.unwrap().code;
+    let token = pair(port, &code).await.unwrap();
+    let (mut ws, _) = ws_with(port, &token).await;
+    send(&mut ws, &ClientMsg::Hello { protocol: PROTOCOL_VERSION, client: "phone".into() }).await;
+    assert!(matches!(recv(&mut ws).await, ServerMsg::Welcome { .. }));
+
+    let mut content = b"\0\0\0\x20ftypisom".to_vec();
+    content.extend((0..700_000u32).map(|i| i as u8));
+    let path = daemon.dir.path().join("a.mp4");
+    std::fs::write(&path, &content).unwrap();
+    let total = content.len();
+
+    let open = Request::OpenVideo { path: path.clone() };
+    let Reply::Video { url, size } = request(&mut ws, 1, open).await else { panic!("no video") };
+    assert_eq!(size as usize, total);
+    let part = get(port, &url, Some("bytes=0-1")).await;
+    assert_eq!(part, (206, Some(format!("bytes 0-1/{total}")), content[..2].to_vec()));
+    let end = get(port, &url, Some("bytes=300000-")).await;
+    assert_eq!(end, (206, Some(format!("bytes 300000-{}/{total}", total - 1)), content[300_000..].to_vec()));
+    assert_eq!(get(port, &url, None).await, (200, None, content));
+    let outside = get(port, &url, Some("bytes=9999999-")).await;
+    assert_eq!((outside.0, outside.1), (416, Some(format!("bytes */{total}"))));
+
+    // Only what was asked for, and only videos.
+    assert_eq!(get(port, "/video/0000", None).await.0, 404);
+    std::fs::write(daemon.dir.path().join("b.mp4"), "text").unwrap();
+    let text = request(&mut ws, 2, Request::OpenVideo { path: daemon.dir.path().join("b.mp4") }).await;
+    assert!(matches!(text, Reply::Error { ref message } if message.contains("not a video")), "{text:?}");
+
+    // Revoked: its videos stop too.
+    let device = remote(&local, RemoteAction::Status).await.devices[0].id.clone();
+    remote(&local, RemoteAction::Revoke { device }).await;
+    assert_eq!(get(port, &url, Some("bytes=0-1")).await.0, 404);
+    daemon.stop().await;
+}

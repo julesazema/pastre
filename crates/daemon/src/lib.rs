@@ -27,6 +27,7 @@ pub mod transcript;
 pub mod updates;
 pub mod uploads;
 pub mod usage;
+pub mod video;
 pub mod worktrees;
 
 use anyhow::{bail, Context, Result};

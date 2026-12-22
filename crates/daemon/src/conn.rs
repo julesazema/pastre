@@ -164,6 +164,20 @@ async fn serve<S: AsyncRead + AsyncWrite + Send + 'static>(hub: Arc<Hub>, stream
                         });
                         continue;
                     }
+                    if let (Request::OpenVideo { path }, Peer::Remote { id: device, .. }) = (&request, &peer) {
+                        let (hub, out, device, path) = (hub.clone(), out.clone(), device.clone(), path.clone());
+                        tokio::spawn(async move {
+                            let result = tokio::task::spawn_blocking(move || hub.remote.open_video(&device, &path))
+                                .await
+                                .unwrap_or_else(|e| Err(anyhow::anyhow!("request failed: {e}")));
+                            let result = match result {
+                                Ok((url, size)) => Reply::Video { url, size },
+                                Err(e) => Reply::Error { message: format!("{e:#}") },
+                            };
+                            let _ = out.send(Frame::json(&ServerMsg::Response { id, result })).await;
+                        });
+                        continue;
+                    }
                     if let Request::PushSubscribe { subscription } = request {
                         let result = match &peer {
                             Peer::Remote { id: device, .. } => match hub.remote.set_push(device, subscription) {
@@ -415,7 +429,7 @@ fn dispatch(hub: &Arc<Hub>, request: Request) -> Result<Reply> {
         }
         Request::Remote { action } => Reply::Remote { remote: crate::remote::Remote::action(hub, action)? },
         Request::PushKey => Reply::PushKey { key: hub.remote.push_key()? },
-        Request::PushSubscribe { .. } | Request::PushTest => anyhow::bail!("only from a paired device"),
+        Request::PushSubscribe { .. } | Request::PushTest | Request::OpenVideo { .. } => anyhow::bail!("only from a paired device"),
         Request::Upload { name, data } => Reply::Uploaded { path: uploads::save(&hub.cfg.state_dir, &name, &data)? },
         Request::ReadFile { path } => {
             let (text, size, truncated) = files::read_file(&path)?;

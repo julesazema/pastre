@@ -7,6 +7,8 @@
 //! - `GET /ws` is a WebSocket: its first message is `{"token": "…"}`, then each
 //!   binary message is one protocol frame (`Frame::encode_body`), exactly as on
 //!   the Unix socket, served by the same handler (`conn`).
+//! - `GET /video/<ticket>` streams a video file a device asked to play, by
+//!   ranges (`video`): a player can't send the token, the ticket stands for it.
 //! - Any other path serves the UI's web build, which pairs and connects with
 //!   the two above.
 //!
@@ -16,7 +18,7 @@
 //! Previews (`preview`): a port a session listens on, opened from a device
 //! through a gateway that Tailscale publishes too, while the port stays open.
 
-use crate::{conn, fsutil::write_atomic, hub::Hub, now_ms, preview, push, tailscale, Config};
+use crate::{conn, files, fsutil::write_atomic, hub::Hub, now_ms, preview, push, tailscale, video, Config};
 use pastre_protocol::{
     frame::{read_frame, write_frame},
     Event, Frame, PairingCode, RemoteAction, RemoteDevice, RemoteStatus,
@@ -40,7 +42,7 @@ use std::{
     io::Read,
     net::{IpAddr, SocketAddr},
     os::unix::fs::PermissionsExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -65,6 +67,9 @@ const EVERYONE: &str = "*";
 /// How long the address of a preview opens it, and how many such addresses wait.
 const PREVIEW_TICKET_TTL_MS: u64 = 2 * 60 * 1000;
 const PREVIEW_TICKETS: usize = 20;
+/// How long a video's address works after its last use, and how many are kept.
+const VIDEO_TICKET_TTL_MS: u64 = 6 * 60 * 60 * 1000;
+const VIDEO_TICKETS: usize = 50;
 
 #[derive(Default, Serialize, Deserialize)]
 struct Saved {
@@ -116,6 +121,14 @@ struct SavedDevice {
     preview_sha256: Option<String>,
 }
 
+/// A video a device is playing.
+struct VideoTicket {
+    ticket: String,
+    device: String,
+    path: PathBuf,
+    expires_ms: u64,
+}
+
 #[derive(Default)]
 struct Inner {
     saved: Saved,
@@ -134,6 +147,8 @@ struct Inner {
     previews: HashMap<u16, OpenPreview>,
     /// One-time preview tickets: (ticket, device, expiry).
     preview_tickets: Vec<(String, String, u64)>,
+    /// The least recently used first.
+    video_tickets: Vec<VideoTicket>,
 }
 
 pub struct Remote {
@@ -391,6 +406,40 @@ impl Remote {
         let hash = sha256_hex(secret);
         let inner = self.inner.lock().unwrap();
         inner.saved.enabled && inner.saved.devices.iter().any(|d| d.preview_sha256.as_deref() == Some(hash.as_str()))
+    }
+
+    /// An address where `device` plays the video at `path`, and the file's size.
+    pub fn open_video(&self, device: &str, path: &Path) -> Result<(String, u64)> {
+        let (_, size) = files::check_video(path)?;
+        let ticket = random_hex(32)?;
+        let now = now_ms();
+        let mut inner = self.inner.lock().unwrap();
+        inner.video_tickets.retain(|t| t.expires_ms > now);
+        if inner.video_tickets.len() >= VIDEO_TICKETS {
+            inner.video_tickets.remove(0);
+        }
+        inner.video_tickets.push(VideoTicket {
+            ticket: ticket.clone(),
+            device: device.into(),
+            path: path.into(),
+            expires_ms: now + VIDEO_TICKET_TTL_MS,
+        });
+        Ok((format!("/video/{ticket}"), size))
+    }
+
+    /// The file a video ticket opens, while its device is still paired and remote access on.
+    pub fn video_file(&self, ticket: &str) -> Option<PathBuf> {
+        let mut inner = self.inner.lock().unwrap();
+        let now = now_ms();
+        let at = inner.video_tickets.iter().position(|t| t.ticket == ticket && t.expires_ms > now)?;
+        let mut found = inner.video_tickets.remove(at);
+        if !inner.saved.enabled || !inner.saved.devices.iter().any(|d| d.id == found.device) {
+            return None;
+        }
+        found.expires_ms = now + VIDEO_TICKET_TTL_MS;
+        let path = found.path.clone();
+        inner.video_tickets.push(found);
+        Some(path)
     }
 
     /// Runs `action`, then reports the state. Blocks (it may call the tailscale CLI).
@@ -699,6 +748,7 @@ fn router(hub: Arc<Hub>) -> Router {
     Router::new()
         .route("/api/pair", post(pair_handler))
         .route("/ws", get(ws_handler))
+        .route("/video/{ticket}", get(video::handler))
         .fallback(get(web_file))
         .with_state(hub)
 }

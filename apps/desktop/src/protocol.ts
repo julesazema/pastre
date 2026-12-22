@@ -569,6 +569,7 @@ export type Request =
   | { method: "read_file"; params: { path: string } }
   | { method: "read_picture"; params: { path: string } }
   | { method: "read_pdf"; params: { path: string; from: number } }
+  | { method: "open_video"; params: { path: string } }
   | { method: "git_diff"; params: { path: string } }
   | { method: "transcript"; params: { session: SessionId; from?: number | null } };
 
@@ -657,6 +658,7 @@ export type Reply =
   | { kind: "diff"; diff: string; truncated: boolean }
   | { kind: "picture"; mime: string; data: string; size: number }
   | { kind: "pdf"; data: string; size: number }
+  | { kind: "video"; url: string; size: number }
   | {
       kind: "transcript";
       conversation: string | null;

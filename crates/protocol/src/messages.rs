@@ -748,6 +748,11 @@ pub enum Request {
         #[serde(default)]
         from: u64,
     },
+    /// A video file, to play it on a phone (only from a paired device): replies with
+    /// an address the browser streams it from, part by part, whatever its size.
+    OpenVideo {
+        path: PathBuf,
+    },
     /// The uncommitted changes of one file as a unified diff (against `HEAD`;
     /// an untracked file shows whole).
     GitDiff {
@@ -958,6 +963,9 @@ pub enum Reply {
     Picture { mime: String, data: String, size: u64 },
     /// `data`: this part's bytes in base64; `size`: the whole file's.
     Pdf { data: String, size: u64 },
+    /// `url`: a path on the server the device is connected to, for that device's
+    /// player; it stops working some hours after its last use.
+    Video { url: String, size: u64 },
     /// `reset`: replace what you have (first read, or the transcript changed);
     /// else `items` follow the earlier ones. `next`: pass it as `from` to continue.
     /// `earlier`: older entries were left out. `conversation`: claude's id, `None`
