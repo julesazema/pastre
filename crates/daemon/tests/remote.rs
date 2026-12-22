@@ -1,7 +1,8 @@
 //! Remote access end to end: a real daemon, pairing over HTTP, protocol frames over WebSocket.
 
 use pastre_protocol::{
-    client::Client, ClientMsg, Frame, RemoteAction, RemoteStatus, Reply, Request, ServerMsg, PROTOCOL_VERSION,
+    client::Client, AgentKind, ClientMsg, Event, Frame, LaunchSpec, RemoteAction, RemoteStatus, Reply, Request, ServerMsg,
+    PROTOCOL_VERSION,
 };
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
@@ -316,5 +317,61 @@ async fn notifications_reach_subscribed_devices() {
     // Turned off: nothing more is sent.
     assert!(matches!(request(&mut ws, 4, Request::PushSubscribe { subscription: None }).await, Reply::Ok));
     assert!(!remote(&local, RemoteAction::Status).await.devices[0].push);
+    daemon.stop().await;
+}
+
+/// Output in several big frames, and a phone that talks while they come: whichever way
+/// its messages fall, nothing is lost and the connection holds.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_phone_can_talk_while_a_long_replay_comes() {
+    let daemon = TestDaemon::start_in(tempfile::tempdir().unwrap()).await;
+    let local = daemon.local().await;
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    remote(&local, RemoteAction::Enable { port: Some(port) }).await;
+    let code = remote(&local, RemoteAction::Pair).await.pairing.unwrap().code;
+    let token = pair(port, &code).await.unwrap();
+
+    // Few lines, but long ones: replayed whole, about 3 MB.
+    let script = "awk 'BEGIN{for(i=0;i<3000;i++) printf \"%01000d\\n\", i}'; printf THE-END; sleep 60";
+    let mut spec = LaunchSpec::new(AgentKind::Custom, daemon.dir.path());
+    spec.command = vec!["sh".into(), "-c".into(), script.into()];
+    let Reply::Session { session } = local.request(Request::Create { spec }).await.unwrap() else { panic!("no session") };
+    tokio::time::sleep(Duration::from_secs(1)).await;
+
+    let (mut ws, _) = ws_with(port, &token).await;
+    send(&mut ws, &ClientMsg::Hello { protocol: PROTOCOL_VERSION, client: "phone".into() }).await;
+    assert!(matches!(recv(&mut ws).await, ServerMsg::Welcome { .. }));
+    let (mut tx, mut rx) = ws.split();
+    const ASKED: u64 = 400;
+    let talk = tokio::spawn(async move {
+        for id in 1..=ASKED {
+            let request = match id % 40 {
+                1 => Request::Attach { session: session.id, cols: 80, rows: 24, redraw: false },
+                _ => Request::ListSessions,
+            };
+            let body = Frame::json(&ClientMsg::Request { id, request }).encode_body();
+            tx.send(Message::Binary(body.into())).await.unwrap();
+            if id % 40 == 0 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }
+        tx
+    });
+    let (mut answers, mut last) = (0, Vec::new());
+    while answers < ASKED || !last.ends_with(b"THE-END") {
+        let msg = tokio::time::timeout(Duration::from_secs(10), rx.next()).await.expect("the connection went quiet");
+        let Some(Ok(Message::Binary(body))) = msg else { panic!("connection lost after {answers} answers: {msg:?}") };
+        match Frame::decode_body(body).unwrap() {
+            Frame::Json(d) => match Frame::decode_json(&d).unwrap() {
+                ServerMsg::Response { .. } => answers += 1,
+                ServerMsg::Event { event: Event::OutputReset { .. } } => last.clear(),
+                _ => {}
+            },
+            Frame::Output { data, .. } => last.extend_from_slice(&data),
+            Frame::Input { .. } => panic!("input from the daemon"),
+        }
+    }
+    assert!(last.len() > 3_000_000, "{} bytes", last.len());
+    let _tx = talk.await.unwrap();
     daemon.stop().await;
 }

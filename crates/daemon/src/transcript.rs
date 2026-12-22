@@ -22,6 +22,8 @@ const TAIL_MAX: u64 = 32 * 1024 * 1024;
 const ENOUGH: usize = 200;
 /// Bytes read at most by one continuing read.
 const STEP: u64 = 4 * 1024 * 1024;
+/// The longest line a continuing read takes.
+const LINE_MAX: u64 = 32 * 1024 * 1024;
 /// Characters kept of a tool's result.
 const RESULT_MAX: usize = 4000;
 /// Characters kept of a tool's input.
@@ -96,8 +98,20 @@ pub fn read(path: &Path, from: Option<u64>, cwd: Option<&str>) -> Result<Chunk> 
     let mut file = File::open(path)?;
     let size = file.metadata()?.len();
     if let Some(off) = from.filter(|off| *off <= size) {
-        let (items, end) = read_range(&mut file, off, (size - off).min(STEP), false, cwd)?;
-        return Ok(Chunk { items, next: off + end, reset: false, earlier: false });
+        let left = size - off;
+        let mut step = STEP;
+        loop {
+            let (items, end) = read_range(&mut file, off, left.min(step), false, cwd)?;
+            // A line longer than that (pictures pasted in a message): more of it at once.
+            if end > 0 || step >= left {
+                return Ok(Chunk { items, next: off + end, reset: false, earlier: false });
+            }
+            if step >= LINE_MAX {
+                // Left out: the next read starts inside it, and what is left of it isn't JSON.
+                return Ok(Chunk { items, next: off + step, reset: false, earlier: false });
+            }
+            step *= 2;
+        }
     }
     // From the end, further back until there is enough to show.
     let mut tail = TAIL;
@@ -440,6 +454,36 @@ mod tests {
         );
         assert_eq!(read.items[1].at.as_deref(), Some("2026-12-15T10:00:00Z"));
         assert_eq!(read.items[1].id, "u1:1000");
+    }
+
+    #[test]
+    fn continues_past_a_line_longer_than_a_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("c.jsonl");
+        let line = |id: &str, text: &str, picture: usize| {
+            json!({"type": "user", "uuid": id, "message": {"content": [
+                {"type": "image", "source": {"type": "base64", "data": "A".repeat(picture)}},
+                {"type": "text", "text": text}
+            ]}})
+        };
+        let texts = |from: u64| {
+            let (mut next, mut texts) = (from, Vec::new());
+            for _ in 0..20 {
+                let chunk = read(&path, Some(next), None).unwrap();
+                next = chunk.next;
+                texts.extend(chunk.items.into_iter().filter_map(|i| match i.body {
+                    ChatBody::User { text, .. } => Some(text),
+                    _ => None,
+                }));
+            }
+            assert_eq!(next, std::fs::metadata(&path).unwrap().len());
+            texts
+        };
+        write(&path, &[line("a", "before", 1), line("b", "big", 9 << 20), line("c", "after", 1)]);
+        assert_eq!(texts(0), ["before", "big", "after"]);
+        // Past what is read at once, a line is left out, and what follows still comes.
+        write(&path, &[line("a", "before", 1), line("b", "huge", 40 << 20), line("c", "after", 1)]);
+        assert_eq!(texts(0), ["before", "after"]);
     }
 
     #[test]

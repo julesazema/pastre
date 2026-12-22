@@ -54,6 +54,7 @@ const PAIRING_TTL_MS: u64 = 10 * 60 * 1000;
 const PAIRING_TRIES: u32 = 10;
 /// Time a new WebSocket has to send its token.
 const AUTH_TIMEOUT: Duration = Duration::from_secs(10);
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 /// Pairing codes: no 0/O, 1/I/L, easy to read aloud and type.
 const CODE_ALPHABET: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 /// Close codes sent to remote clients.
@@ -795,36 +796,47 @@ async fn serve_socket(hub: Arc<Hub>, mut socket: WebSocket) {
     let (mut from_handler, mut to_handler) = tokio::io::split(ours);
     let (mut ws_tx, mut ws_rx) = socket.split();
 
-    let revoked = loop {
-        tokio::select! {
-            msg = ws_rx.next() => match msg {
-                Some(Ok(Message::Binary(body))) => {
-                    let Ok(frame) = Frame::decode_body(body) else { break false };
+    // Each way on its own, to its end: reading a frame can't be given up halfway (the rest
+    // of it would be taken for the next one), nor may a slow phone hold back what it sends.
+    let to_daemon = async {
+        while let Some(Ok(msg)) = ws_rx.next().await {
+            match msg {
+                Message::Binary(body) => {
+                    let Ok(frame) = Frame::decode_body(body) else { return };
                     if write_frame(&mut to_handler, &frame).await.is_err() {
-                        break false;
+                        return;
                     }
                 }
-                Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break false,
-                Some(Ok(_)) => {}
-            },
-            frame = read_frame(&mut from_handler) => match frame {
-                Ok(Some(frame)) => {
-                    if ws_tx.send(Message::Binary(frame.encode_body().into())).await.is_err() {
-                        break false;
-                    }
-                }
-                _ => break false,
-            },
-            gone = closing.recv() => match gone {
-                Ok(id) if id == device || id == EVERYONE => break true,
-                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
-                Err(broadcast::error::RecvError::Closed) => break true,
-            },
+                Message::Close(_) => return,
+                _ => {}
+            }
         }
+    };
+    let to_phone = async {
+        while let Ok(Some(frame)) = read_frame(&mut from_handler).await {
+            if ws_tx.send(Message::Binary(frame.encode_body().into())).await.is_err() {
+                return;
+            }
+        }
+    };
+    let revocation = async {
+        loop {
+            match closing.recv().await {
+                Ok(id) if id == device || id == EVERYONE => return,
+                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Closed) => return,
+            }
+        }
+    };
+    let revoked = tokio::select! {
+        _ = to_daemon => false,
+        _ = to_phone => false,
+        _ = revocation => true,
     };
     if revoked {
         let frame = CloseFrame { code: CLOSE_REVOKED, reason: "access revoked".into() };
-        let _ = ws_tx.send(Message::Close(Some(frame))).await;
+        // A phone out of reach takes nothing more: it is let go all the same.
+        let _ = tokio::time::timeout(CLOSE_TIMEOUT, ws_tx.send(Message::Close(Some(frame)))).await;
     }
     handler.abort();
     hub.remote.connected(&device, -1);
