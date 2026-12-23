@@ -5,11 +5,19 @@ import { allSessions, leaves, type Tab } from "./layout.ts";
 import { sortByOrder } from "./projectOrder.ts";
 import type { SessionInfo } from "./protocol";
 
+const QUESTION = "AskUserQuestion";
+
+/** What claude asks with its question tool, while it waits for the answer; else null. */
+export function askedQuestion(info: SessionInfo): string | null {
+  if (info.agent !== "claude" || info.status !== "waiting" || !info.activity?.startsWith(QUESTION)) return null;
+  return info.activity.slice(QUESTION.length + 2) || "Claude asks you something";
+}
+
 /** What the session is doing now, without for how long. */
 export function stateText(info: SessionInfo): string {
   switch (info.status) {
     case "waiting":
-      return info.detail ?? "Waiting for you";
+      return askedQuestion(info) ?? info.detail ?? "Waiting for you";
     case "working":
       return info.activity ?? (info.turn_started_ms ? "Thinking…" : "Working");
     case "idle":

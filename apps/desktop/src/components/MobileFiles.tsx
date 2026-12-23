@@ -84,6 +84,11 @@ export function useBackLayer(name: string, onClose: () => void): () => void {
   }, [key]);
 }
 
+/** Closes the layer `name` from elsewhere, as the back button would. */
+export function leaveLayer(name: string) {
+  if ((history.state as Record<string, unknown> | null)?.[`pastreLayer:${name}`]) history.back();
+}
+
 type Tab = "changes" | "folder" | "claude";
 
 interface Props {

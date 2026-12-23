@@ -6,7 +6,7 @@
 import { ArrowDown, Check, ChevronDown, ChevronRight, Image as ImageIcon, LoaderCircle, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { transcript } from "../daemon";
-import type { ChatItem, SessionId } from "../protocol";
+import type { ChatItem, ChatQuestion, SessionId } from "../protocol";
 import { useApp } from "../store";
 import { relativeTo } from "../terminals";
 import { Markdown, MarkdownFiles } from "./Markdown";
@@ -70,7 +70,11 @@ function rows(items: ChatItem[], results: Map<string, Result>, ongoing: boolean)
       if (WRITES.has(item.name) && path && !results.get(item.tool_id)?.error && !turn.files.includes(path)) {
         turn.files.push(path);
       }
-      run.push(item);
+      if (item.questions?.length) {
+        // Never folded away with the other steps.
+        flush();
+        out.push({ kind: "item", item });
+      } else run.push(item);
       continue;
     }
     if (item.kind === "assistant") turn.answered = true;
@@ -173,13 +177,18 @@ interface Props {
   id: SessionId;
   /** Opens a file named in the conversation (relative to the session's folder, maybe with `:line`). */
   onOpenFile: (path: string) => void;
+  /** The questions claude waits an answer to (none: empty). */
+  onAsked: (questions: ChatQuestion[]) => void;
 }
 
-export function MobileChat({ id, onOpenFile }: Props) {
+const NONE: ChatQuestion[] = [];
+
+export function MobileChat({ id, onOpenFile, onAsked }: Props) {
   const info = useApp((s) => s.sessions[id]);
   const { items, earlier, loaded, error } = useTranscript(id);
   const scroller = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
+  const height = useRef(0);
   const [showDown, setShowDown] = useState(false);
 
   const results = useMemo(() => {
@@ -187,6 +196,11 @@ export function MobileChat({ id, onOpenFile }: Props) {
     for (const i of items) if (i.kind === "tool_result") map.set(i.tool_id, i);
     return map;
   }, [items]);
+  const asked = useMemo(() => {
+    const last = [...items].reverse().find((i) => i.kind === "tool" && i.questions?.length);
+    return last?.kind === "tool" && !results.has(last.tool_id) ? last.questions! : NONE;
+  }, [items, results]);
+  useEffect(() => onAsked(asked), [asked, onAsked]);
   const working = info?.status === "working" || info?.status === "starting";
   const list = useMemo(() => rows(items, results, working), [items, results, working]);
 
@@ -196,9 +210,22 @@ export function MobileChat({ id, onOpenFile }: Props) {
     if (el && atBottom.current) el.scrollTop = el.scrollHeight;
   }, [list, info?.status]);
 
-  const onScroll = () => {
+  // Also when the room for it changes: a question below it, the keyboard, the phone turned.
+  useEffect(() => {
     const el = scroller.current;
     if (!el) return;
+    const observer = new ResizeObserver(() => {
+      height.current = el.clientHeight;
+      if (atBottom.current) el.scrollTop = el.scrollHeight;
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  const onScroll = () => {
+    const el = scroller.current;
+    // Moved by the change of its size, not by a finger: the observer sees to it.
+    if (!el || el.clientHeight !== height.current) return;
     atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
     setShowDown(!atBottom.current);
   };
@@ -314,12 +341,42 @@ function Entry({ item, results }: { item: ChatItem; results: Map<string, Result>
         </div>
       );
     case "tool":
+      if (item.questions?.length) return <Questions questions={item.questions} result={results.get(item.tool_id)} />;
       return <ToolRow tool={item} result={results.get(item.tool_id)} />;
     case "notice":
       return <p className="m-chat-notice">{item.text}</p>;
     default:
       return null;
   }
+}
+
+/** What claude asked, and what was answered; a tap shows the choices there were. */
+function Questions({ questions, result }: { questions: ChatQuestion[]; result?: Result }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <button className="m-asked" aria-expanded={open} onClick={() => setOpen(!open)}>
+      {questions.map((q) => {
+        const answer = result?.answers?.[q.question];
+        return (
+          <span key={q.question} className="m-asked-one">
+            {q.header && <span className="m-asked-head">{q.header}</span>}
+            <span className="m-asked-text">{q.question}</span>
+            {open &&
+              q.options.map((o) => (
+                <span key={o.label} className="m-asked-option">
+                  <span className="strong">{o.label}</span>
+                  {o.description && <span className="muted"> · {o.description}</span>}
+                </span>
+              ))}
+            <span className={`m-asked-answer${answer ? "" : " none"}`}>
+              {answer ? <Check size={14} /> : null}
+              {answer ?? (result ? "Not answered" : "Waiting for your answer")}
+            </span>
+          </span>
+        );
+      })}
+    </button>
+  );
 }
 
 function ToolState({ result }: { result?: Result }) {

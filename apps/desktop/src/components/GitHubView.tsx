@@ -72,17 +72,19 @@ import {
   type GhUnreleased,
   type GitHubPage,
   type LaunchSpec,
+  type SessionId,
   type SessionInfo,
   type WorktreeSpec,
 } from "../protocol";
 import { projectOf } from "../sessionText";
 import { useApp } from "../store";
 import { pasteWhenReady } from "../terminals";
+import { leaveLayer } from "./MobileFiles";
 import { pullBranch, reviewAgainPrompt, reviewBranch, reviewPrompt, workPrompt } from "../githubPrompts";
 import { groupChecks, rerunnable, type CheckStep } from "../githubChecks";
 import { byMilestone, inProgress } from "../githubOrder";
 import { isUnread, markPullRead, recordIssues, recordPulls, useProjectGitHub, useSeenPulls } from "../githubState";
-import { IS_DESKTOP } from "../platform";
+import { IS_DESKTOP, isMobileLayout } from "../platform";
 import { plainMarkdown } from "../markdown";
 import { Markdown, MarkdownFiles } from "./Markdown";
 import { Avatar } from "./Avatar";
@@ -499,10 +501,22 @@ function claudeSpec(cwd: string): LaunchSpec {
   return profile ? profileSpec(profile, cwd) : { agent: "claude", cwd };
 }
 
+/**
+ * Writes `text` into a session's prompt, unsent: on the phone, in its message bar (its
+ * terminals only show); else in the agent's own prompt once it is up.
+ */
+function writePrompt(id: SessionId, text: string) {
+  if (isMobileLayout()) {
+    useApp.setState(({ drafts }) => ({ drafts: { ...drafts, [id]: drafts[id]?.trim() ? `${drafts[id]}\n\n${text}` : text } }));
+  } else {
+    pasteWhenReady(id, text, () => useApp.getState().sessions[id]?.status, (d) => sendInput(id, d));
+  }
+}
+
 /** Starts claude in a worktree and writes `prompt` into it, unsent. */
 async function startSession(project: string, name: string, worktree: WorktreeSpec, prompt: string) {
   const info = await launch({ ...claudeSpec(project), name: name.slice(0, 40), worktree });
-  pasteWhenReady(info.id, prompt, () => useApp.getState().sessions[info.id]?.status, (d) => sendInput(info.id, d));
+  writePrompt(info.id, prompt);
 }
 
 /** Being started: GitHub is read first, which takes a moment (a second click does nothing). */
@@ -544,8 +558,11 @@ function StartButton({ id, label, title, className, onStart }: {
 
 /** Writes `text` into a running session's prompt (unsent) and shows it. */
 export function sendTo(info: SessionInfo, text: string) {
-  useApp.getState().activate(info.id);
-  pasteWhenReady(info.id, text, () => useApp.getState().sessions[info.id]?.status, (d) => sendInput(info.id, d));
+  const { home, active, activate } = useApp.getState();
+  activate(info.id);
+  writePrompt(info.id, text);
+  // On the phone, opened from this very session: back to it.
+  if (isMobileLayout() && !home && active === info.id) leaveLayer("github");
 }
 
 function slug(text: string): string {

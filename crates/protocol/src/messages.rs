@@ -788,6 +788,23 @@ pub struct ChatItem {
     pub body: ChatBody,
 }
 
+/// A question claude asks with its AskUserQuestion tool.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChatQuestion {
+    pub question: String,
+    #[serde(default)]
+    pub header: String,
+    #[serde(default)]
+    pub options: Vec<ChatOption>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChatOption {
+    pub label: String,
+    #[serde(default)]
+    pub description: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ChatBody {
@@ -809,6 +826,9 @@ pub enum ChatBody {
         detail: Option<String>,
         #[serde(default)]
         diff: bool,
+        /// What it asks the user, for AskUserQuestion.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        questions: Vec<ChatQuestion>,
     },
     /// What a tool returned (cut when long).
     ToolResult {
@@ -816,6 +836,9 @@ pub enum ChatBody {
         text: String,
         #[serde(default)]
         error: bool,
+        /// The user's answers, by question.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        answers: BTreeMap<String, String>,
     },
     /// Something that happened to the conversation (interrupted, compacted…).
     Notice { text: String },

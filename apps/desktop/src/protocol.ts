@@ -573,12 +573,19 @@ export type Request =
   | { method: "git_diff"; params: { path: string } }
   | { method: "transcript"; params: { session: SessionId; from?: number | null } };
 
+/** A question claude asks with its AskUserQuestion tool. */
+export interface ChatQuestion {
+  question: string;
+  header: string;
+  options: { label: string; description: string }[];
+}
+
 /** One entry of a conversation (see `Request::Transcript`). */
 export type ChatBody =
   | { kind: "user"; text: string; images: number }
   | { kind: "assistant"; text: string }
-  | { kind: "tool"; tool_id: string; name: string; summary: string; detail: string | null; diff: boolean }
-  | { kind: "tool_result"; tool_id: string; text: string; error: boolean }
+  | { kind: "tool"; tool_id: string; name: string; summary: string; detail: string | null; diff: boolean; questions?: ChatQuestion[] }
+  | { kind: "tool_result"; tool_id: string; text: string; error: boolean; answers?: Record<string, string> }
   | { kind: "notice"; text: string };
 
 export type ChatItem = { id: string; at: string | null } & ChatBody;

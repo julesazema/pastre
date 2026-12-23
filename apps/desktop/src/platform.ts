@@ -10,7 +10,9 @@ export const DESKTOP_ONLY = "Only in Pastre on the computer itself.";
 
 /** `pastre.uiLayout`: "mobile" or "desktop" forces one; otherwise narrow browsers get the mobile one. */
 export const LAYOUT_KEY = "pastre.uiLayout";
-const NARROW = "(max-width: 760px)";
+/** A narrow window, or a phone whichever way it is held: on its side it is wider than that, but its
+ *  screen is not (iOS always gives the upright width; Android turns both). Same rule in Mobile.css. */
+const NARROW = "(max-width: 760px), (max-device-width: 760px), (pointer: coarse) and (max-device-height: 500px)";
 
 function mobileNow(): boolean {
   const forced = localStorage.getItem(LAYOUT_KEY);
@@ -18,6 +20,9 @@ function mobileNow(): boolean {
   if (forced === "desktop" || IS_DESKTOP) return false;
   return window.matchMedia(NARROW).matches;
 }
+
+/** Whether the phone layout is the one shown now. */
+export const isMobileLayout = mobileNow;
 
 /** Whether to show the phone layout; follows rotations and window resizes. */
 export function useMobileLayout(): boolean {

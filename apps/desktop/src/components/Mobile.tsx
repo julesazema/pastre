@@ -2,6 +2,7 @@ import type { Terminal } from "@xterm/xterm";
 import {
   Bell,
   Bot,
+  Check,
   ChevronLeft,
   Keyboard,
   Copy,
@@ -33,8 +34,9 @@ import { copyText } from "../clipboard";
 import { recentDirs, request, sendInput, uploadPicture } from "../daemon";
 import { baseName, tildePath, useNow } from "../format";
 import { phoneView, setLayout, type PhoneView } from "../platform";
-import { AGENT_LABEL, profileSpec, type RecentDir, type SessionId, type SessionInfo } from "../protocol";
-import { byProject, needsYou, projectOf, stateLine, type ProjectGroup } from "../sessionText";
+import { AGENT_LABEL, profileSpec, type ChatQuestion, type RecentDir, type SessionId, type SessionInfo } from "../protocol";
+import { withQuestion, type Prompt, type PromptChoice } from "../prompts";
+import { askedQuestion, byProject, needsYou, projectOf, stateLine, stateText, type ProjectGroup } from "../sessionText";
 import { useApp, type MenuItem } from "../store";
 import { terminals } from "../terminals";
 import { asPaste, pictureReference, preparePicture } from "../web/pictures";
@@ -50,7 +52,7 @@ import { FileView, MobileFiles, resolveFile, useBackLayer } from "./MobileFiles"
 import { MobileGitHub } from "./MobileGitHub";
 import { isGitHub, needsAttention, pullState, sessionBranch, useProjectGitHub } from "../githubState";
 import { GitHubMark } from "./GitHubMark";
-import { MobileTerminal, READABLE_FONT, promptChoices, terminalText } from "./MobileTerminal";
+import { MobileTerminal, READABLE_FONT, promptOn, terminalText } from "./MobileTerminal";
 import { Settings } from "./Settings";
 import { StatusDot } from "./StatusDot";
 import "./Mobile.css";
@@ -124,24 +126,42 @@ function useViewportHeight() {
     // screen without keyboard. iOS may shrink the window with the keyboard too.
     const tallest = new Map<number, number>();
     const set = () => {
-      const height = vv?.height ?? window.innerHeight;
+      const zoom = vv?.scale ?? 1;
+      const height = (vv?.height ?? window.innerHeight) * zoom;
       const full = Math.max(height, tallest.get(window.innerWidth) ?? 0);
       tallest.set(window.innerWidth, full);
       const field = document.activeElement;
       const typing = field instanceof HTMLTextAreaElement || (field instanceof HTMLInputElement && field.type !== "file");
       root.toggleAttribute("data-keyboard", typing && height < full - 120);
-      root.style.setProperty("--m-vh", `${Math.round(vv?.height ?? window.innerHeight)}px`);
-      root.style.setProperty("--m-vtop", `${Math.max(0, Math.round(vv?.offsetTop ?? 0))}px`);
+      // Zoomed in, the app keeps its size: the offset is where one looks, not where it goes.
+      const zoomed = zoom > 1.01 && !typing;
+      root.style.setProperty("--m-vh", `${Math.round(zoomed ? height : (vv?.height ?? window.innerHeight))}px`);
+      root.style.setProperty("--m-vtop", `${zoomed ? 0 : Math.max(0, Math.round(vv?.offsetTop ?? 0))}px`);
       // Keyboard closed: nothing should stay scrolled.
       if ((vv?.offsetTop ?? 0) <= 0 && (window.scrollY !== 0 || window.scrollX !== 0)) window.scrollTo(0, 0);
     };
+    // Turned: iOS says so before it is done, and may leave the page scrolled, what is
+    // drawn then being away from where taps land. Measured again until it has settled.
+    let settling: number[] = [];
+    const turned = () => {
+      settling.forEach(window.clearTimeout);
+      settling = [0, 150, 400, 800].map((ms) =>
+        window.setTimeout(() => {
+          if (!root.hasAttribute("data-keyboard")) window.scrollTo(0, 0);
+          set();
+        }, ms),
+      );
+    };
     set();
+    window.addEventListener("orientationchange", turned);
     vv?.addEventListener("resize", set);
     vv?.addEventListener("scroll", set);
     window.addEventListener("resize", set);
     window.addEventListener("focusout", set);
     window.addEventListener("focusin", set);
     return () => {
+      settling.forEach(window.clearTimeout);
+      window.removeEventListener("orientationchange", turned);
       vv?.removeEventListener("resize", set);
       vv?.removeEventListener("scroll", set);
       window.removeEventListener("resize", set);
@@ -429,9 +449,10 @@ function ListScreen({ onNew, onGitHub }: { onNew: (project?: string) => void; on
 
 const AGENT_ICON = { claude: Sparkles, agy: Bot, custom: SquareTerminal } as const;
 
-/** claude asks to use a tool: answered by its prompt's first choice (Yes) or Esc (No). */
+/** claude asks to use a tool: answered by its prompt's first choice (Yes) or Esc (No). Its
+ *  questions say "permission" too, but there the first choice is an answer like another. */
 function asksPermission(info: SessionInfo): boolean {
-  return info.agent === "claude" && info.status === "waiting" && /permission/i.test(info.detail ?? "");
+  return info.agent === "claude" && info.status === "waiting" && askedQuestion(info) === null && /permission/i.test(info.detail ?? "");
 }
 
 /** How long since its status changed ("5 min"); for a turn under way, its length ("1:22"). */
@@ -455,7 +476,7 @@ function preview(info: SessionInfo, now: number): React.ReactNode {
     case "waiting":
       return (
         <span className="waiting">
-          {asksPermission(info) && info.activity ? `Allow ${info.activity}?` : (info.detail ?? "Waiting for you")}
+          {asksPermission(info) && info.activity ? `Allow ${info.activity}?` : stateText(info)}
         </span>
       );
     case "working":
@@ -555,6 +576,35 @@ async function typeAndEnter(id: SessionId, text: string, pastes: string[]) {
   await sendInput(id, "\r");
 }
 
+const DOWN = "\x1b[B";
+
+/** Moves claude's cursor down its prompt until `there`; false if it never gets there. */
+async function moveTo(id: SessionId, there: (p: Prompt) => boolean): Promise<boolean> {
+  const look = () => {
+    const t = terminals.get(id);
+    return t ? promptOn(t) : null;
+  };
+  const cursor = (p: Prompt | null) => p && (p.next?.selected ? "next" : p.choices.find((c) => c.selected)?.key);
+  for (let step = 0; step < 12; step++) {
+    const prompt = look();
+    if (!prompt) return false;
+    if (there(prompt)) return true;
+    await sendInput(id, DOWN);
+    // Until the terminal shows it moved.
+    for (let ms = 0; ms < 2000 && cursor(look()) === cursor(prompt); ms += 40) await wait(40);
+  }
+  return false;
+}
+
+/** Until claude, just started, takes what is written to it. */
+async function agentUp(id: SessionId) {
+  const starting = () => useApp.getState().sessions[id]?.status === "starting";
+  if (!starting()) return;
+  for (let ms = 0; ms < 30_000 && starting(); ms += 200) await wait(200);
+  if (starting()) throw new Error("The agent is not ready yet: look at its terminal");
+  await wait(400); // it draws its prompt right after it says so
+}
+
 /** A picture chosen for the next message: sent to the computer at once. */
 interface Picture {
   key: number;
@@ -570,10 +620,14 @@ const wait = (ms: number) => new Promise((resolve) => window.setTimeout(resolve,
 function SessionScreen({ id }: { id: SessionId }) {
   const info = useApp((s) => s.sessions[id]);
   const now = useNow(1000);
-  const [text, setText] = useState("");
+  // Kept with the session: a prompt written for it is still there after a look elsewhere.
+  const text = useApp((s) => s.drafts[id] ?? "");
+  const setText = (next: string | ((old: string) => string)) =>
+    useApp.setState(({ drafts }) => ({ drafts: { ...drafts, [id]: typeof next === "string" ? next : next(drafts[id] ?? "") } }));
   const [fitWidth, setFitWidth] = useState(() => localStorage.getItem(FIT_KEY) !== "0");
   const [view, setView] = useState<PhoneView>(() => (info?.agent === "claude" ? phoneView() : "terminal"));
-  const [choices, setChoices] = useState<{ key: string; label: string }[]>([]);
+  const [screenPrompt, setPrompt] = useState<Prompt | null>(null);
+  const [asked, setAsked] = useState<ChatQuestion[]>([]);
   const [pictures, setPictures] = useState<Picture[]>([]);
   const [layer, setLayer] = useState<"files" | "text" | "github" | { file: string } | null>(null);
   const project = info ? projectOf(info) : "";
@@ -582,15 +636,23 @@ function SessionScreen({ id }: { id: SessionId }) {
   const [chatKeys, setChatKeys] = useState(() => localStorage.getItem(CHAT_KEYS_KEY) === "1");
   const [sending, setSending] = useState(false);
   const [opening, setOpening] = useState<number | null>(null);
-  const input = useRef<HTMLInputElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const waiting = info?.status === "waiting";
 
   // The choices on screen may already be there when the session starts waiting.
   useEffect(() => {
     const t = terminals.get(id);
-    setChoices(waiting && t ? promptChoices(t) : []);
+    setPrompt(waiting && t ? promptOn(t) : null);
   }, [id, waiting]);
+
+  // The message bar grows with what is written, up to its max-height.
+  useLayoutEffect(() => {
+    const el = input.current;
+    if (!el) return;
+    el.style.height = "";
+    if (el.scrollHeight > el.clientHeight) el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
+  }, [text]);
 
   // Pictures not sent are let go with the screen.
   const picturesRef = useRef(pictures);
@@ -601,6 +663,27 @@ function SessionScreen({ id }: { id: SessionId }) {
   const exited = info.status === "exited";
   const chat = view === "chat" && info.agent === "claude";
   const toast = (message: string) => useApp.setState({ toast: message });
+  const prompt = screenPrompt && withQuestion(screenPrompt, asked);
+  const own = prompt?.choices.find((c) => c.own);
+
+  const choose = (c: PromptChoice) => {
+    // An answer of one's own is written in the message bar; sending it picks this choice.
+    if (c.own) input.current?.focus();
+    else send(id, c.key);
+  };
+
+  /** Ends a question with several answers: to the next one, or done. */
+  const goOn = async () => {
+    if (sending) return;
+    setSending(true);
+    try {
+      if (await moveTo(id, (p) => p.next?.selected ?? false)) await sendInput(id, "\r");
+    } catch (e) {
+      toast(String(e).replace(/^Error: /, ""));
+    } finally {
+      setSending(false);
+    }
+  };
 
   const addPictures = (files: File[]) => {
     for (const file of files) {
@@ -638,7 +721,19 @@ function SessionScreen({ id }: { id: SessionId }) {
     setText("");
     setSending(true);
     try {
-      await typeAndEnter(id, ready.length > 0 && message && !message.endsWith(" ") ? `${message} ` : message, pastes);
+      const typed = ready.length > 0 && message && !message.endsWith(" ") ? `${message} ` : message;
+      if (message && own && !own.selected) {
+        // Answering in one's own words: on that choice first, else a digit would pick another.
+        if (own.checked === null) {
+          await sendInput(id, own.key);
+          await wait(150);
+        } else await moveTo(id, (p) => p.choices.some((c) => c.own && c.selected));
+      }
+      if (message.includes("\n")) {
+        // Several lines, as a paste: typed, each line's end would send it.
+        await agentUp(id);
+        await typeAndEnter(id, "", [asPaste(typed, terminals.get(id)?.modes.bracketedPasteMode ?? true), ...pastes]);
+      } else await typeAndEnter(id, typed, pastes);
       if (ready.length > 0) {
         pictures.forEach((p) => URL.revokeObjectURL(p.url));
         setPictures([]);
@@ -754,24 +849,39 @@ function SessionScreen({ id }: { id: SessionId }) {
         </div>
       )}
 
-      {chat && <MobileChat id={id} onOpenFile={(path) => setLayer({ file: resolveFile(info.cwd, path) })} />}
+      {chat && <MobileChat id={id} onAsked={setAsked} onOpenFile={(path) => setLayer({ file: resolveFile(info.cwd, path) })} />}
       <MobileTerminal
         id={id}
         fitWidth={fitWidth}
         hidden={chat}
-        onScreen={(t) => setChoices(useApp.getState().sessions[id]?.status === "waiting" ? promptChoices(t) : [])}
+        onScreen={(t) => setPrompt(useApp.getState().sessions[id]?.status === "waiting" ? promptOn(t) : null)}
       />
 
       {!exited && (
         <div className="m-controls">
-          {waiting && chat && info.detail && choices.length === 0 && <div className="m-waiting">{info.detail}</div>}
-          {waiting && choices.length > 0 && (
+          {waiting && chat && info.detail && !prompt && <div className="m-waiting">{info.detail}</div>}
+          {waiting && prompt && (
             <div className="m-choices">
-              {choices.map((c) => (
-                <button key={c.key} onClick={() => send(id, c.key)}>
-                  <span className="m-choice-key">{c.key}</span> {c.label}
+              {prompt.question && <p className="m-question">{prompt.question}</p>}
+              {prompt.choices.map((c) => (
+                <button
+                  key={c.key}
+                  aria-pressed={c.checked ?? undefined}
+                  className={c.checked ? "checked" : undefined}
+                  onClick={() => choose(c)}
+                >
+                  <span className="m-choice-key">{c.checked ? <Check size={14} /> : c.key}</span>
+                  <span className="m-choice-text">
+                    {c.label}
+                    {c.description && <span className="m-choice-about">{c.description}</span>}
+                  </span>
                 </button>
               ))}
+              {prompt.next && (
+                <button className="primary m-choice-next" disabled={sending} onClick={() => void goOn()}>
+                  {prompt.next.label}
+                </button>
+              )}
             </div>
           )}
           {(!chat || chatKeys) && (
@@ -847,9 +957,15 @@ function SessionScreen({ id }: { id: SessionId }) {
                 e.target.value = "";
               }}
             />
-            <input
+            <textarea
               ref={input}
+              rows={1}
               value={text}
+              onKeyDown={(e) => {
+                if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
+                e.preventDefault();
+                void submit();
+              }}
               onChange={(e) => setText(e.target.value)}
               onPaste={(e) => {
                 const files = [...e.clipboardData.files].filter((f) => f.type.startsWith("image/"));
@@ -858,7 +974,7 @@ function SessionScreen({ id }: { id: SessionId }) {
                   addPictures(files);
                 }
               }}
-              placeholder={info.agent === "custom" ? "Command" : `Message ${AGENT_LABEL[info.agent]}`}
+              placeholder={own ? "Your own answer" : info.agent === "custom" ? "Command" : `Message ${AGENT_LABEL[info.agent]}`}
               enterKeyHint="send"
               autoCapitalize="off"
               autoComplete="off"

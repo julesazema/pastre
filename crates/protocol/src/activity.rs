@@ -34,6 +34,7 @@ pub fn summarize_tool(name: &str, input: &Value, cwd: Option<&str>) -> String {
         "WebFetch" => get("url").map(str::to_owned),
         "WebSearch" => get("query").map(str::to_owned),
         "Task" | "Agent" => get("description").map(str::to_owned),
+        "AskUserQuestion" => input.pointer("/questions/0/question").and_then(Value::as_str).map(str::to_owned),
         _ => ["command", "file_path", "path", "pattern", "url", "query", "description", "CommandLine", "AbsolutePath"]
             .iter()
             .find_map(|k| get(k))
@@ -43,6 +44,29 @@ pub fn summarize_tool(name: &str, input: &Value, cwd: Option<&str>) -> String {
         Some(d) => one_line(&format!("{name}: {d}"), MAX),
         None => name.to_string(),
     }
+}
+
+/// A prompt without the `<pasted_content id="…">` tags claude puts around what was pasted in it.
+pub fn without_paste_tags(prompt: &str) -> String {
+    let mut out = String::new();
+    let mut rest = prompt;
+    while let Some(at) = rest.find('<') {
+        let tag = &rest[at..];
+        let ours = tag.starts_with("<pasted_content id=") || tag.starts_with("</pasted_content");
+        let Some(end) = tag.find('>').filter(|_| ours) else {
+            out.push_str(&rest[..at + 1]);
+            rest = &rest[at + 1..];
+            continue;
+        };
+        out.push_str(&rest[..at]);
+        rest = &tag[end + 1..];
+        // Each tag is alone on its line: the line goes with it.
+        if out.is_empty() || out.ends_with('\n') {
+            rest = rest.strip_prefix('\n').unwrap_or(rest);
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The file a tool call writes, for tools that edit files: claude's Edit, Write,
@@ -70,10 +94,22 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn pasted_text_loses_its_tags_only() {
+        let pasted = "Look:\n\n<pasted_content id=\"c84b\">\nif a < b {\n</div>\n</pasted_content id=\"c84b\">\nand fix";
+        assert_eq!(without_paste_tags(pasted), "Look:\n\nif a < b {\n</div>\nand fix");
+        assert_eq!(without_paste_tags("a <b> c"), "a <b> c");
+        assert_eq!(without_paste_tags("cut <pasted_content id="), "cut <pasted_content id=");
+    }
+
+    #[test]
     fn summaries() {
         assert_eq!(summarize_tool("Bash", &json!({"command": "npm test\nnpm run lint"}), None), "Bash: npm test…");
         assert_eq!(summarize_tool("Edit", &json!({"file_path": "/p/src/a.ts"}), Some("/p")), "Edit: src/a.ts");
         assert_eq!(summarize_tool("Grep", &json!({"pattern": "TODO"}), None), "Grep: TODO");
+        assert_eq!(
+            summarize_tool("AskUserQuestion", &json!({"questions": [{"question": "Which one?"}]}), None),
+            "AskUserQuestion: Which one?"
+        );
         assert_eq!(summarize_tool("mcp__x__y", &json!({}), None), "mcp__x__y");
         assert_eq!(summarize_tool("view_file", &json!({"AbsolutePath": "/p/b.rs"}), Some("/p")), "view_file: b.rs");
         let long = "x".repeat(300);

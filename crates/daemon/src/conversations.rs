@@ -10,7 +10,7 @@
 //! Read-only: nothing here writes to the agents' files.
 
 use crate::Config;
-use pastre_protocol::{activity::one_line, AgentKind, Conversation};
+use pastre_protocol::{activity::{one_line, without_paste_tags}, AgentKind, Conversation};
 use serde_json::Value;
 use std::{
     collections::HashMap,
@@ -63,6 +63,7 @@ fn user_text(line: &Value) -> Option<String> {
             .join("\n"),
         _ => return None,
     };
+    let text = without_paste_tags(&text);
     let trimmed = text.trim();
     if trimmed.is_empty() || trimmed.starts_with('<') || trimmed.starts_with("Caveat:") {
         return None;

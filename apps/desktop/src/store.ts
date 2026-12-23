@@ -128,6 +128,8 @@ export interface AppState {
   theme: string;
   /** How the sidebar marks the session in view. */
   renaming: Renaming | null;
+  /** On the phone, what is written in each session's message bar and not sent yet. */
+  drafts: Record<SessionId, string>;
   contextMenu: ContextMenuRequest | null;
   dragging: DragItem | null;
   confirm: ConfirmRequest | null;
@@ -300,6 +302,7 @@ export const useApp = create<AppState>((set, get) => ({
   projectOrder: loadPaths(PROJECT_ORDER_KEY),
   theme: themeById(localStorage.getItem(THEME_KEY)).id,
   renaming: null,
+  drafts: {},
   contextMenu: null,
   dragging: null,
   confirm: null,

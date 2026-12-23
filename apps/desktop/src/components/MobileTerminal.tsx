@@ -4,6 +4,7 @@ import { Terminal } from "@xterm/xterm";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { request, setOutputSink } from "../daemon";
 import type { SessionId } from "../protocol";
+import { readPrompt, type Prompt } from "../prompts";
 import { useApp } from "../store";
 import { terminals } from "../terminals";
 import { themeById } from "../themes";
@@ -264,27 +265,11 @@ export function terminalText(t: Terminal): string {
   return lines.join("\n");
 }
 
-/**
- * The numbered choices of a prompt at the bottom of the screen (claude's
- * "1. Yes / 2. Yes, and don't ask again / 3. No"), to answer with one tap.
- */
-export function promptChoices(t: Terminal): { key: string; label: string }[] {
+/** The prompt on screen (see prompts.ts), with enough of the history for a long question. */
+export function promptOn(t: Terminal): Prompt | null {
   const buffer = t.buffer.active;
-  const found: { key: string; label: string }[] = [];
-  // The screen, from the bottom: the last list of choices shown.
-  for (let y = buffer.baseY + t.rows - 1; y >= buffer.baseY; y--) {
-    const line = buffer.getLine(y)?.translateToString(true) ?? "";
-    const m = /^\s*(?:[❯>›▸→]\s*)?(\d)[.)]\s+(.+?)\s*$/.exec(line.replace(/[│┃║|]/g, " "));
-    if (!m) {
-      if (found.length > 0 && found[0].key === "1") break;
-      continue;
-    }
-    const key = m[1];
-    if (found.length > 0 && Number(key) !== Number(found[0].key) - 1) {
-      if (found[0].key === "1") break;
-      found.length = 0;
-    }
-    found.unshift({ key, label: m[2].replace(/\s{2,}.*$/, "") });
-  }
-  return found.length >= 2 && found[0].key === "1" ? found : [];
+  const start = Math.max(0, buffer.baseY - 60);
+  const lines: string[] = [];
+  for (let y = start; y < buffer.baseY + t.rows; y++) lines.push(buffer.getLine(y)?.translateToString(true) ?? "");
+  return readPrompt(lines, buffer.baseY - start);
 }

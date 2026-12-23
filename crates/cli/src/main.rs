@@ -1,7 +1,7 @@
 //! `pastre`: command-line client for pastred, and the relay agent hooks call.
 
 use pastre_protocol::{
-    activity::{edited_file, one_line, summarize_tool},
+    activity::{edited_file, one_line, summarize_tool, without_paste_tags},
     client::{connect_or_spawn, live_socket, terminate_daemon, Client, ClientError, Incoming},
     paths, AgentKind, Event, LaunchSpec, Profile, RemoteAction, Reply, Request, SessionId, SessionInfo, SessionStatus,
     WorktreeAction, WorktreeInfo, WorktreeSpec,
@@ -684,7 +684,7 @@ fn try_relay_hook(agent: AgentKind, event: &str) {
         }
     }
     if let Some(prompt) = field(&["prompt", "userPrompt"]).and_then(|v| v.as_str().map(str::to_owned)) {
-        payload.insert("prompt".into(), one_line(&prompt, 300).into());
+        payload.insert("prompt".into(), one_line(without_paste_tags(&prompt).trim(), 300).into());
     }
     let socket = var("PASTRE_SOCKET", paths::legacy::SOCKET_VAR).map(PathBuf::from).unwrap_or_else(paths::socket_path);
     let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return };

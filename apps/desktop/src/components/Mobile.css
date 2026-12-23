@@ -13,6 +13,8 @@
   background: var(--bg);
   padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
   -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%; /* iOS enlarges text on its side */
+  text-size-adjust: 100%;
 }
 .m-app button {
   touch-action: manipulation; /* no double-tap zoom on buttons */
@@ -579,16 +581,48 @@ button.m-update {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  max-height: calc(var(--m-vh, 100dvh) * 0.55);
   margin-bottom: 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.m-question {
+  margin: 2px 4px 4px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+  white-space: pre-wrap;
 }
 .m-choices button {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 8px;
   padding: 10px 12px;
   border-radius: 10px;
   text-align: left;
   font-size: 14px;
+}
+.m-choices button.checked {
+  border-color: var(--accent);
+}
+.m-choices button.checked .m-choice-key {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+.m-choices .m-choice-next {
+  justify-content: center;
+  font-weight: 600;
+}
+.m-choice-text {
+  min-width: 0;
+}
+.m-choice-about {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.35;
 }
 .m-choice-key {
   display: inline-flex;
@@ -623,13 +657,19 @@ button.m-update {
 }
 .m-input {
   display: flex;
+  align-items: flex-end;
   gap: 8px;
 }
-.m-input input {
+.m-input textarea {
   flex: 1;
+  box-sizing: border-box;
   min-width: 0;
   height: 42px;
-  padding: 0 12px;
+  max-height: calc(var(--m-vh, 100dvh) * 0.35);
+  padding: 10px 12px;
+  font-family: inherit;
+  line-height: 20px;
+  resize: none;
   border-radius: 10px;
   font-size: 16px; /* below 16px, iOS zooms into the field */
 }
@@ -1192,6 +1232,47 @@ button.m-update {
   color: var(--danger);
 }
 
+/* What claude asked, in the conversation */
+.m-asked {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  margin: 8px 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--panel);
+  text-align: left;
+  font-size: 14px;
+  line-height: 1.4;
+}
+.m-asked-one {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.m-asked-head {
+  color: var(--muted);
+  font-size: 12px;
+}
+.m-asked-text {
+  font-weight: 600;
+}
+.m-asked-option {
+  padding-left: 10px;
+  border-left: 2px solid var(--border);
+  font-size: 13px;
+}
+.m-asked-answer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--idle);
+}
+.m-asked-answer.none {
+  color: var(--muted);
+}
+
 /* Markdown in answers */
 .md > :first-child {
   margin-top: 0;
@@ -1457,7 +1538,8 @@ button.m-update {
 }
 
 /* Dialogs opened from the phone layout */
-@media (max-width: 760px) {
+/* The phone's layout, whichever way it is held: as NARROW in platform.ts. */
+@media (max-width: 760px), (max-device-width: 760px), (pointer: coarse) and (max-device-height: 500px) {
   .modal-backdrop.modal-backdrop {
     padding-top: 0;
     align-items: flex-end;

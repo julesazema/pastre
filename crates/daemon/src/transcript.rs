@@ -6,10 +6,11 @@
 //! only the end, and later reads continue from a byte offset.
 
 use crate::Config;
-use pastre_protocol::{activity::summarize_tool, ChatBody, ChatItem};
+use pastre_protocol::{activity::{summarize_tool, without_paste_tags}, ChatBody, ChatItem, ChatQuestion};
 use anyhow::Result;
 use serde_json::Value;
 use std::{
+    collections::BTreeMap,
     fs::File,
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
@@ -231,6 +232,7 @@ fn tool_detail(name: &str, input: &Value) -> (Option<String>, bool) {
             (Some(out), true)
         }
         "Read" | "Glob" | "Grep" | "LS" | "WebFetch" | "WebSearch" => (None, false),
+        "AskUserQuestion" if !questions(name, input).is_empty() => (None, false),
         "TodoWrite" => {
             let todos = input.get("todos").and_then(Value::as_array).into_iter().flatten();
             let lines: Vec<String> = todos
@@ -255,6 +257,20 @@ fn tool_detail(name: &str, input: &Value) -> (Option<String>, bool) {
     }
 }
 
+/// What an AskUserQuestion call asks; empty for any other tool.
+fn questions(name: &str, input: &Value) -> Vec<ChatQuestion> {
+    if name != "AskUserQuestion" {
+        return Vec::new();
+    }
+    input.get("questions").and_then(|q| serde_json::from_value(q.clone()).ok()).unwrap_or_default()
+}
+
+/// The answers to an AskUserQuestion call, from its result's line.
+fn answers(line: &Value) -> BTreeMap<String, String> {
+    let answers = line.pointer("/toolUseResult/answers").and_then(Value::as_object);
+    answers.into_iter().flatten().filter_map(|(q, a)| Some((q.clone(), a.as_str()?.to_string()))).collect()
+}
+
 /// The user's own words, or None for wrappers claude adds (reminders, command output).
 fn typed_text(text: &str) -> Option<String> {
     let t = text.trim();
@@ -272,7 +288,9 @@ fn typed_text(text: &str) -> Option<String> {
             .trim();
         return Some(if args.is_empty() { name.to_string() } else { format!("{name} {args}") });
     }
-    if t.starts_with('<') {
+    let t = without_paste_tags(t);
+    let t = t.trim();
+    if t.is_empty() || t.starts_with('<') {
         return None;
     }
     Some(t.to_string())
@@ -314,6 +332,7 @@ fn entry(v: &Value, cwd: Option<&str>) -> Vec<ChatItem> {
                                     tool_id: p.get("tool_use_id").and_then(Value::as_str).unwrap_or("").into(),
                                     text: cut(content_text(p.get("content").unwrap_or(&Value::Null)).trim(), RESULT_MAX),
                                     error: p.get("is_error").and_then(Value::as_bool) == Some(true),
+                                    answers: answers(v),
                                 },
                             ),
                             _ => {}
@@ -356,6 +375,7 @@ fn entry(v: &Value, cwd: Option<&str>) -> Vec<ChatItem> {
                                 summary: summarize_tool(name, input, cwd),
                                 detail,
                                 diff,
+                                questions: questions(name, input),
                             },
                         );
                     }
@@ -438,22 +458,57 @@ mod tests {
                     name: "Bash".into(),
                     summary: "Bash: npm test".into(),
                     detail: Some("npm test".into()),
-                    diff: false
+                    diff: false,
+                    questions: vec![]
                 },
                 &ChatBody::Tool {
                     tool_id: "t2".into(),
                     name: "Edit".into(),
                     summary: "Edit: src/a.ts".into(),
                     detail: Some("- grey\n+ blue\n".into()),
-                    diff: true
+                    diff: true,
+                    questions: vec![]
                 },
-                &ChatBody::ToolResult { tool_id: "t1".into(), text: "13 passed".into(), error: false },
-                &ChatBody::ToolResult { tool_id: "t2".into(), text: "No match".into(), error: true },
+                &ChatBody::ToolResult { tool_id: "t1".into(), text: "13 passed".into(), error: false, answers: BTreeMap::new() },
+                &ChatBody::ToolResult { tool_id: "t2".into(), text: "No match".into(), error: true, answers: BTreeMap::new() },
                 &ChatBody::Notice { text: "Interrupted".into() },
             ]
         );
         assert_eq!(read.items[1].at.as_deref(), Some("2026-12-15T10:00:00Z"));
         assert_eq!(read.items[1].id, "u1:1000");
+    }
+
+    #[test]
+    fn shows_a_pasted_message() {
+        let pasted = json!({"type": "user", "uuid": "p", "message": {"content": "\n\n<pasted_content id=\"f6\">\nReview it\nplease\n</pasted_content id=\"f6\">"}});
+        assert_eq!(entry(&pasted, None)[0].body, ChatBody::User { text: "Review it\nplease".into(), images: 0 });
+    }
+
+    #[test]
+    fn questions_come_with_their_options_and_answers() {
+        let asks = json!({"type": "assistant", "uuid": "a", "message": {"content": [
+            {"type": "tool_use", "id": "t", "name": "AskUserQuestion", "input": {"questions": [{
+                "question": "Which database?", "header": "Database", "multiSelect": false,
+                "options": [{"label": "SQLite", "description": "One file."}, {"label": "PostgreSQL"}]
+            }]}}
+        ]}});
+        let items = entry(&asks, None);
+        let ChatBody::Tool { summary, detail, questions, .. } = &items[0].body else { panic!("{items:?}") };
+        assert_eq!((summary.as_str(), detail), ("AskUserQuestion: Which database?", &None));
+        assert_eq!((questions[0].question.as_str(), questions[0].header.as_str()), ("Which database?", "Database"));
+        assert_eq!(questions[0].options[0].description, "One file.");
+        assert_eq!(questions[0].options[1].label, "PostgreSQL");
+
+        let result = |more: Value| {
+            let mut line = json!({"type": "user", "uuid": "r", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "t", "content": "answered"}
+            ]}});
+            line["toolUseResult"] = more;
+            let ChatBody::ToolResult { answers, .. } = entry(&line, None).remove(0).body else { panic!() };
+            answers
+        };
+        assert_eq!(result(json!({"answers": {"Which database?": "SQLite"}}))["Which database?"], "SQLite");
+        assert!(result(json!("User rejected tool use")).is_empty());
     }
 
     #[test]
