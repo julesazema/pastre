@@ -5,7 +5,7 @@ import { duration, tildePath, useNow } from "../format";
 import { AGENT_LABEL, type SessionInfo, type UpdatePhase } from "../protocol";
 import { stateLine } from "../sessionText";
 import { mainView, useApp } from "../store";
-import { IS_DESKTOP, setLayout } from "../platform";
+import { IS_DESKTOP, SHELL, setLayout } from "../platform";
 import { offerUpdate } from "../updates";
 
 function updateLabel(version: string, phase: UpdatePhase): string {
@@ -104,7 +104,7 @@ export function StatusBar() {
           {waiting} need{waiting === 1 ? "s" : ""} you
         </button>
       )}
-      {!IS_DESKTOP && (
+      {!IS_DESKTOP && !SHELL && (
         <button className="link muted" onClick={() => setLayout(null)}>
           Phone layout
         </button>

@@ -1,9 +1,9 @@
 [workspace]
 resolver = "2"
-members = ["crates/protocol", "crates/daemon", "crates/cli", "crates/install-update", "apps/desktop/src-tauri"]
+members = ["crates/protocol", "crates/daemon", "crates/cli", "crates/install-update", "apps/desktop/src-tauri", "apps/remote"]
 
 [workspace.package]
-version = "0.4.3"
+version = "0.5.0"
 edition = "2021"
 license = "MIT"
 

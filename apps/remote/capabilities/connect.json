@@ -1,0 +1,6 @@
+{
+  "identifier": "connect",
+  "description": "Our own page, which asks for the computer's address. What the computer's page may call is added once connected (main.rs).",
+  "windows": ["main"],
+  "permissions": ["allow-saved-address", "allow-connect"]
+}

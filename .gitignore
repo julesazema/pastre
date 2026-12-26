@@ -4,6 +4,7 @@ dist/
 *.log
 .DS_Store
 apps/desktop/src-tauri/gen/
+apps/remote/gen/
 
 # Secrets: never commit them
 *.key

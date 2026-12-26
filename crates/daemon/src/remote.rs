@@ -2,6 +2,8 @@
 //!
 //! Off by default. Once enabled, an HTTP server listens on `127.0.0.1` only;
 //! Tailscale (`tailscale serve`) publishes it on the user's tailnet with HTTPS.
+//! - `GET /api/about` says this is Pastre, and its version: the Windows app (`apps/remote`)
+//!   asks before it shows the page.
 //! - `POST /api/pair` trades a one-time pairing code (made by the desktop app,
 //!   shown as a QR code) for a device token.
 //! - `GET /ws` is a WebSocket: its first message is `{"token": "…"}`, then each
@@ -746,6 +748,7 @@ fn listen(hub: &Arc<Hub>, inner: &mut Inner) {
 
 fn router(hub: Arc<Hub>) -> Router {
     Router::new()
+        .route("/api/about", get(about))
         .route("/api/pair", post(pair_handler))
         .route("/ws", get(ws_handler))
         .route("/video/{ticket}", get(video::handler))
@@ -799,6 +802,10 @@ struct PairRequest {
 struct Paired {
     token: String,
     device: String,
+}
+
+async fn about() -> Response {
+    Json(serde_json::json!({ "app": "pastre", "version": env!("CARGO_PKG_VERSION") })).into_response()
 }
 
 async fn pair_handler(State(hub): State<Arc<Hub>>, Json(req): Json<PairRequest>) -> Response {

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-saved-address"
+description = "Enables the saved_address command without any pre-configured scope."
+commands.allow = ["saved_address"]
+
+[[permission]]
+identifier = "deny-saved-address"
+description = "Denies the saved_address command without any pre-configured scope."
+commands.deny = ["saved_address"]

@@ -1,7 +1,7 @@
 // User-level operations shared by shortcuts, the palette and the UI.
 
 import { createSession, openFolder, openUrl, previewUrl, recentDirs, request } from "./daemon";
-import { IS_DESKTOP } from "./platform";
+import { IS_DESKTOP, SHELL } from "./platform";
 import { findTab, leaves, mergeTab, moveTab, neighbor, sessionToTab, type Placement, type Side } from "./layout";
 import {
   profileSpec,
@@ -533,7 +533,7 @@ export async function openPort(port: number) {
   };
   try {
     const url = await previewUrl(port);
-    if (IS_DESKTOP) return await openUrl(url);
+    if (IS_DESKTOP || SHELL) return await openUrl(url);
     // Safari opens windows only right after a tap: if the answer came too late, one more tap.
     if (!window.open(url, "_blank")) {
       useApp.setState({ toast: { text: `Port ${port} is ready`, action: { label: "Open", run: () => window.open(url, "_blank") } } });

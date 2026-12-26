@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Pastre</title>
+    <link rel="stylesheet" href="connect.css" />
+  </head>
+  <body>
+    <form id="form">
+      <h1>Connect to your computer</h1>
+      <p>
+        On the computer that runs your sessions, open Pastre’s Settings → Remote access and publish it. Then type the
+        address it shows. Both computers need Tailscale, signed in to the same account.
+      </p>
+      <label for="address">Address</label>
+      <input id="address" placeholder="https://computer.tailnet.ts.net" spellcheck="false" autocomplete="off" />
+      <p id="message" role="status"></p>
+      <button id="go" type="submit">Connect</button>
+    </form>
+    <script src="connect.js"></script>
+  </body>
+</html>

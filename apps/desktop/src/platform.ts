@@ -1,9 +1,19 @@
 import { useEffect, useState } from "react";
 
-// Where the UI runs: in the desktop app (Tauri), or in a browser over remote access.
+// Where the UI runs: in the desktop app (Tauri), or over remote access, in a browser
+// or in the Windows app (apps/remote), a window on this same page.
 
-/** True in the desktop app (and the design preview, which fakes it). */
-export const IS_DESKTOP = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+declare global {
+  interface Window {
+    __PASTRE_SHELL__?: { version: string; device: string };
+  }
+}
+
+/** The Windows app around this page, if any: a browser with notifications and a tray (web/shell.ts). */
+export const SHELL = (typeof window !== "undefined" && window.__PASTRE_SHELL__) || null;
+
+/** True in the desktop app, on the computer itself (and the design preview, which fakes it). */
+export const IS_DESKTOP = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window && !SHELL;
 
 /** Said when a desktop-only action is asked for in a browser. */
 export const DESKTOP_ONLY = "Only in Pastre on the computer itself.";
@@ -16,8 +26,8 @@ const NARROW = "(max-width: 760px), (max-device-width: 760px), (pointer: coarse)
 
 function mobileNow(): boolean {
   const forced = localStorage.getItem(LAYOUT_KEY);
+  if (IS_DESKTOP || SHELL || forced === "desktop") return false;
   if (forced === "mobile") return true;
-  if (forced === "desktop" || IS_DESKTOP) return false;
   return window.matchMedia(NARROW).matches;
 }
 

@@ -2,15 +2,18 @@
 #   1. bump `version` in Cargo.toml ([workspace.package]) and commit
 #   2. git tag -a v0.2.0 -m "notes shown in the app's update dialog" && git push --follow-tags
 # Builds the .deb and the AppImage (signed for the in-app updater), latest.json
-# (what installed copies check) and the PKGBUILD for the AUR.
+# (what installed copies check), the PKGBUILD for the AUR, and the Windows app's
+# installer (apps/remote). A push to a `build/…` branch builds it all without
+# publishing: the files are on the run's page.
 name: release
 
 on:
   push:
     tags: ["v*"]
+    branches: ["build/**"]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   linux:
@@ -24,7 +27,7 @@ jobs:
       - name: Check the tag matches Cargo.toml
         run: |
           VERSION=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
-          test "v$VERSION" = "$TAG" || { echo "tag $TAG but Cargo.toml says $VERSION"; exit 1; }
+          test "$GITHUB_REF_TYPE" = branch || test "v$VERSION" = "$TAG" || { echo "tag $TAG but Cargo.toml says $VERSION"; exit 1; }
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
       - name: System packages
@@ -56,9 +59,75 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN: "1"
         run: npx tauri build --config '{"bundle":{"createUpdaterArtifacts":true}}'
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          if-no-files-found: error
+          path: |
+            target/release/bundle/*/Pastre_*.AppImage
+            target/release/bundle/*/Pastre_*.AppImage.sig
+            target/release/bundle/*/Pastre_*.deb
+            target/release/bundle/*/Pastre_*.deb.sig
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Tests
+        run: cargo test -p pastre-remote
+
+      - name: Build and sign
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        # The Tauri CLI is the desktop app's: it finds the app from the folder it runs in.
+        run: |
+          (cd apps/desktop && npm ci)
+          cd apps/remote
+          node ../desktop/node_modules/@tauri-apps/cli/tauri.js build --config '{"bundle":{"createUpdaterArtifacts":true}}'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          if-no-files-found: error
+          path: |
+            target/release/bundle/nsis/Pastre_*-setup.exe
+            target/release/bundle/nsis/Pastre_*-setup.exe.sig
+
+  publish:
+    needs: [linux, windows]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+      B: bundle
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux
+          path: bundle
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows
+          path: bundle/nsis
+
       - name: Manifest and PKGBUILD
         run: |
-          B=target/release/bundle
+          VERSION=${TAG#v}
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"  # the annotated tag, for its message
           git tag -l --format='%(contents)' "$TAG" | sed '/-----BEGIN PGP/,$d' > notes.md
           test -s notes.md || echo "Pastre $VERSION" > notes.md
@@ -73,8 +142,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          B=target/release/bundle
           gh release create "$TAG" --title "Pastre $VERSION" --notes-file notes.md \
             "$B/appimage/Pastre_${VERSION}_amd64.AppImage" \
             "$B/deb/Pastre_${VERSION}_amd64.deb" \
+            "$B/nsis/Pastre_${VERSION}_x64-setup.exe" \
             latest.json PKGBUILD

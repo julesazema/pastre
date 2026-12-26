@@ -1,0 +1,36 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Pastre",
+  "mainBinaryName": "Pastre",
+  "identifier": "app.pastre.remote",
+  "build": { "frontendDist": "ui" },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [],
+    "security": {
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": [
+      "../desktop/src-tauri/icons/32x32.png",
+      "../desktop/src-tauri/icons/128x128.png",
+      "../desktop/src-tauri/icons/icon.png",
+      "../desktop/src-tauri/icons/icon.ico"
+    ],
+    "category": "DeveloperTool",
+    "publisher": "Pastre",
+    "shortDescription": "Your AI agent sessions, from another computer",
+    "homepage": "https://github.com/julesazema/pastre",
+    "windows": { "nsis": { "installMode": "currentUser" } }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDY4QTk1MTM1OEQyNENEMjgKUldRb3pTU05OVkdwYUxOamZPZWZuTUVYbzlRcUhVT0kvejNYZ0tSZ3Y4aEp0dDlBdGFxdGtUYkUK",
+      "endpoints": ["https://github.com/julesazema/pastre/releases/latest/download/latest.json"],
+      "windows": { "installMode": "passive" }
+    }
+  }
+}

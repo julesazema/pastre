@@ -20,7 +20,7 @@ import { needsAttention, pullOf, pullState, sessionBranch, useProjectGitHub } fr
 import { baseName, duration, tildePath, useNow } from "../format";
 import type { RecentDir, SessionInfo } from "../protocol";
 import { byProject, needsYou, projectOf, stateFor, stateLine, stateText } from "../sessionText";
-import { IS_DESKTOP, setLayout } from "../platform";
+import { IS_DESKTOP, SHELL, setLayout } from "../platform";
 import { moveProject } from "../projectOrder";
 import { currentProject, mainView, sessionInView, useApp } from "../store";
 import { GitHubMark } from "./GitHubMark";
@@ -93,7 +93,7 @@ export function Sidebar() {
     <aside className="sidebar">
       <div className="sidebar-head">
         <span className="brand">Pastre</span>
-        {!IS_DESKTOP && (
+        {!IS_DESKTOP && !SHELL && (
           <button className="icon-button" title="Phone layout" aria-label="Phone layout" onClick={() => setLayout(null)}>
             <Smartphone size={16} />
           </button>

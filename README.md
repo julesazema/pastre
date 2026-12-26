@@ -91,6 +91,8 @@ On a phone the page is laid out for it: the sessions as an inbox, by project (th
 
 Add it to the Home Screen to use it as an app; then **Turn on notifications** in its menu to hear when a session waits for you, finishes or fails (on iPhone, iOS 16.4 or later, from the Home Screen app only).
 
+**On Windows**, an app shows the same sessions in a window of its own: `Pastre_<version>_x64-setup.exe` in the [releases](https://github.com/julesazema/pastre/releases/latest) (not signed for Windows: SmartScreen warns, "More info" → "Run anyway"). Install Tailscale there too, type the address from Settings → Remote access, then a pairing code. It notifies you when a session needs you, stays in the tray once closed, and updates itself. A picture pasted (Ctrl+V) or dropped in a session is sent to the computer. The sessions, files and agents stay on the computer that runs Pastre (0.5 or later); opening a file in an editor is only there.
+
 The same from the command line: `pastre remote on|off|status|pair|publish|unpublish|revoke <device>`. The daemon listens on 127.0.0.1 only (port 7458); devices and their hashed tokens are in `~/.local/state/pastre/remote.json`.
 
 ## CLI (`pastre`)
@@ -164,7 +166,9 @@ claude sessions report their status through per-session hooks (`claude --setting
    ### Fixed
    - One line per fix.
    ```
-3. `.github/workflows/release.yml` tests, builds and signs the `.deb` and the AppImage, and publishes them with `latest.json` (read by installed copies) and the `PKGBUILD` (copy it to the AUR repository `pastre-bin`, with `makepkg --printsrcinfo > .SRCINFO`).
+3. `.github/workflows/release.yml` tests, builds and signs the `.deb`, the AppImage and the Windows installer (`apps/remote`), and publishes them with `latest.json` (read by installed copies) and the `PKGBUILD` (copy it to the AUR repository `pastre-bin`, with `makepkg --printsrcinfo > .SRCINFO`).
+
+To try a build first, push it to a `build/…` branch: the same files, on the run's page, nothing published.
 
 The updater key pair: the public key is `RELEASE_KEY` in `crates/install-update/src/lib.rs`; the private key must be in the repository secret `TAURI_SIGNING_PRIVATE_KEY` (and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, empty if none). Losing it means installed copies can no longer update themselves.
 

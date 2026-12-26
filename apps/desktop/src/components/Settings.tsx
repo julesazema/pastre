@@ -13,7 +13,7 @@ import {
 import { useEffect, useState, type ReactNode } from "react";
 import { agyHooks, getSettings, renderingNow, restartApp, setSettings, shellSetting, usage } from "../daemon";
 import { AGENT_LABEL, type AgentKind, type AppSettings, type ShellSetting, type UpdateState } from "../protocol";
-import { IS_DESKTOP, phoneView, setPhoneView, type PhoneView } from "../platform";
+import { IS_DESKTOP, SHELL, phoneView, setPhoneView, type PhoneView } from "../platform";
 import { useApp } from "../store";
 import { checkForUpdate, offerUpdate, updateSettings } from "../updates";
 import { Modal } from "./Modal";
@@ -33,10 +33,11 @@ const ALL_SECTIONS = [
   { id: "agy", name: "agy", icon: Plug },
 ] as const satisfies readonly { id: string; name: string; icon: LucideIcon }[];
 type SectionId = (typeof ALL_SECTIONS)[number]["id"];
-/** In a browser, only what applies there: the rest is about the desktop app. */
-const SECTIONS = ALL_SECTIONS.filter((x) =>
-  IS_DESKTOP ? x.id !== "phone" : ["appearance", "phone", "files", "usage", "updates"].includes(x.id),
-);
+/** Over remote access, only what applies there: the rest is about the desktop app. */
+const REMOTE_SECTIONS: SectionId[] = SHELL
+  ? ["appearance", "notifications", "files", "window", "usage", "updates"]
+  : ["appearance", "phone", "files", "usage", "updates"];
+const SECTIONS = ALL_SECTIONS.filter((x) => (IS_DESKTOP ? x.id !== "phone" : REMOTE_SECTIONS.includes(x.id)));
 
 // Reopening Settings shows the section last looked at.
 let lastSection: SectionId = "appearance";
@@ -334,37 +335,49 @@ export function Settings() {
                 onChange={(v) => change({ close_to_tray: v })}
               />
             </Group>
-            <Group
-              title="Drawing"
-              note={
-                <>
-                  Turn it off if Pastre stops while another program fills the graphics card, such as a local AI model:
-                  the window is then drawn by the processor. After a crash, Pastre starts once without the card on its
-                  own.
-                </>
-              }
-            >
-              <CheckRow
-                label="Draw with the graphics card"
-                hint="applies when Pastre starts again"
-                checked={settings.gpu}
-                onChange={(v) => change({ gpu: v })}
-              />
-              {drawn && drawn.software === settings.gpu && (
+            {SHELL && (
+              <Group
+                title="This app"
+                note="The interface comes from the computer, so it follows its version. The tray menu connects to another computer."
+              >
                 <div className="settings-item">
-                  <ItemText
-                    label={
-                      drawn.software
-                        ? drawn.why === "crash"
-                          ? "Drawn without the card since the last crash"
-                          : "Drawn without the card until Pastre restarts"
-                        : "Drawn with the card until Pastre restarts"
-                    }
-                  />
-                  <button onClick={() => restartApp().catch((e) => setError(String(e)))}>Restart now</button>
+                  <ItemText label={`Pastre ${SHELL.version} on ${SHELL.device}`} hint={`connected to ${location.host}`} />
                 </div>
-              )}
-            </Group>
+              </Group>
+            )}
+            {IS_DESKTOP && (
+              <Group
+                title="Drawing"
+                note={
+                  <>
+                    Turn it off if Pastre stops while another program fills the graphics card, such as a local AI model:
+                    the window is then drawn by the processor. After a crash, Pastre starts once without the card on its
+                    own.
+                  </>
+                }
+              >
+                <CheckRow
+                  label="Draw with the graphics card"
+                  hint="applies when Pastre starts again"
+                  checked={settings.gpu}
+                  onChange={(v) => change({ gpu: v })}
+                />
+                {drawn && drawn.software === settings.gpu && (
+                  <div className="settings-item">
+                    <ItemText
+                      label={
+                        drawn.software
+                          ? drawn.why === "crash"
+                            ? "Drawn without the card since the last crash"
+                            : "Drawn without the card until Pastre restarts"
+                          : "Drawn with the card until Pastre restarts"
+                      }
+                    />
+                    <button onClick={() => restartApp().catch((e) => setError(String(e)))}>Restart now</button>
+                  </div>
+                )}
+              </Group>
+            )}
           </>
         );
       }

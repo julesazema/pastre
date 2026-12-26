@@ -3,6 +3,7 @@
 // Each binary message is one protocol frame, as on the Unix socket:
 // [u8 kind][16-byte session id, for terminal bytes][payload].
 
+import { SHELL } from "../platform";
 import { PROTOCOL_VERSION, type BridgeEvent, type Reply, type Request, type SessionId } from "../protocol";
 
 const TOKEN_KEY = "pastre.remoteToken";
@@ -32,6 +33,7 @@ export async function pairDevice(code: string, name: string): Promise<void> {
 
 /** A name for this device in the computer's list, e.g. "iPhone · Safari". */
 export function guessDeviceName(): string {
+  if (SHELL) return `${SHELL.device} · Pastre`;
   const ua = navigator.userAgent;
   const device = /iPhone/.test(ua)
     ? "iPhone"

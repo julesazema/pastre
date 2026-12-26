@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { connectBridge, onBridgeEvent, rendering, request } from "./daemon";
-import { IS_DESKTOP } from "./platform";
+import { IS_DESKTOP, SHELL } from "./platform";
 import { sessionInView, useApp } from "./store";
+import { followShell } from "./web/shell";
 import { followNotifications, registerServiceWorker } from "./web/push";
 
 /** Connects to the daemon and keeps the store in step with it. */
@@ -11,9 +12,10 @@ export function useDaemon() {
     connectBridge().catch((e) => useApp.setState({ connection: "disconnected", connectionError: String(e) }));
     return off;
   }, []);
+  useEffect(followShell, []);
   // In a browser: installable, notified, and opened on the session a notification is about.
   useEffect(() => {
-    if (IS_DESKTOP) return;
+    if (IS_DESKTOP || SHELL) return;
     void registerServiceWorker();
     return followNotifications();
   }, []);

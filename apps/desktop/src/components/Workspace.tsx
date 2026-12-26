@@ -24,6 +24,7 @@ import { StatusDot } from "./StatusDot";
 import { RenameInput } from "./TabBar";
 import { TerminalPane } from "./TerminalPane";
 import { FILE_DRAG } from "./FilesPanel";
+import { sendPictures } from "../web/sendPictures";
 import { mentionFor, pasteInto } from "../terminals";
 
 /** Half the gap between panes, in px. */
@@ -186,7 +187,8 @@ function Pane({
             if (side !== drop) setDrop(side);
             return;
           }
-          if (info.status !== "exited" && e.dataTransfer.types.includes(FILE_DRAG)) {
+          const files = !IS_DESKTOP && e.dataTransfer.types.includes("Files");
+          if (info.status !== "exited" && (files || e.dataTransfer.types.includes(FILE_DRAG))) {
             e.preventDefault();
             e.dataTransfer.dropEffect = "copy";
           }
@@ -202,6 +204,13 @@ function Pane({
             e.preventDefault();
             if (drop) dropOnPane(dragging, info.id, drop);
             endDrag();
+            return;
+          }
+          // From another computer: its pictures are sent, as when pasted.
+          if (!IS_DESKTOP && e.dataTransfer.files.length) {
+            e.preventDefault();
+            take();
+            if (info.status !== "exited") void sendPictures(info.id, [...e.dataTransfer.files]);
             return;
           }
           const path = e.dataTransfer.getData(FILE_DRAG);

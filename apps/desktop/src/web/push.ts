@@ -2,7 +2,7 @@
 // shows what the daemon pushes when a session needs you.
 
 import { request } from "../daemon";
-import { IS_DESKTOP } from "../platform";
+import { IS_DESKTOP, SHELL } from "../platform";
 import { useApp } from "../store";
 
 export type PushState =
@@ -39,7 +39,7 @@ function standalone(): boolean {
 const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
 
 export async function pushState(): Promise<PushState> {
-  if (IS_DESKTOP) return "unsupported";
+  if (IS_DESKTOP || SHELL) return "unsupported";
   if (!("PushManager" in window) || !("Notification" in window)) {
     return IOS && !standalone() ? "install-first" : "unsupported";
   }

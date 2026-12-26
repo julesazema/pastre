@@ -148,6 +148,11 @@ async fn pairing_then_protocol_over_websocket() {
     let port = on.port;
     assert_ne!(port, 0);
 
+    // What the Windows app asks before showing the page.
+    let (status, _, about) = get(port, "/api/about", None).await;
+    let about: serde_json::Value = serde_json::from_slice(&about).unwrap();
+    assert_eq!((status, &about["app"], &about["version"]), (200, &"pastre".into(), &env!("CARGO_PKG_VERSION").into()));
+
     // No code yet, then a wrong one; the right one works once.
     assert_eq!(pair(port, "AAAA-AAAA").await, Err(403));
     let code = remote(&local, RemoteAction::Pair).await.pairing.unwrap().code;

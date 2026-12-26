@@ -10,6 +10,7 @@ import type { SessionId } from "../protocol";
 import { useApp } from "../store";
 import { terminals } from "../terminals";
 import { themeById } from "../themes";
+import { pastedPictures, sendPictures } from "../web/sendPictures";
 
 /** A terminal's hold on the card, given back a while after it is hidden. */
 interface Card {
@@ -74,7 +75,7 @@ export function TerminalPane({ id, visible }: Props) {
   // Create the terminal once per session.
   useEffect(() => {
     const t = new Terminal({
-      fontFamily: '"JetBrains Mono", "Fira Code", "DejaVu Sans Mono", "Noto Sans Mono", monospace',
+      fontFamily: '"JetBrains Mono", "Fira Code", "DejaVu Sans Mono", "Noto Sans Mono", "Cascadia Mono", Consolas, monospace',
       fontSize: 13,
       lineHeight: 1.15,
       cursorBlink: true,
@@ -109,6 +110,12 @@ export function TerminalPane({ id, visible }: Props) {
 
     // Terminal-style copy/paste; plain Ctrl+C/Ctrl+V go to the program.
     t.attachCustomKeyEventHandler((e) => {
+      // From another computer, an agent's own Ctrl+V would read the clipboard of the one it
+      // runs on: let the browser paste its own (text, or a picture: `onPaste`).
+      if (!IS_DESKTOP && e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "v") {
+        const agent = useApp.getState().sessions[id]?.agent;
+        return !agent || agent === "custom";
+      }
       if (e.type !== "keydown" || !e.ctrlKey || !e.shiftKey) return true;
       if (e.code === "KeyC") {
         e.preventDefault();
@@ -129,6 +136,16 @@ export function TerminalPane({ id, visible }: Props) {
       return true;
     });
 
+    // Pictures go to the computer first; its agent gets their path. Before xterm, which takes text only.
+    const onPaste = (e: ClipboardEvent) => {
+      const pictures = pastedPictures(e.clipboardData);
+      if (IS_DESKTOP || !pictures.length) return;
+      e.preventDefault();
+      e.stopPropagation();
+      void sendPictures(id, pictures);
+    };
+    host.current!.addEventListener("paste", onPaste, true);
+
     const input = t.onData((data) => {
       sendInput(id, data).catch(() => {});
     });
@@ -143,6 +160,7 @@ export function TerminalPane({ id, visible }: Props) {
     const hostEl = host.current!;
     return () => {
       hostEl.removeEventListener("compositionstart", onCompositionStart, true);
+      hostEl.removeEventListener("paste", onPaste, true);
       textarea?.removeEventListener("compositionend", onCompositionEnd);
       textarea?.removeEventListener("input", onInput);
       terminals.delete(id);

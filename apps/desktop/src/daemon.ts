@@ -2,7 +2,7 @@
 // remote access (WebSocket) in a browser.
 
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { DESKTOP_ONLY, IS_DESKTOP } from "./platform";
+import { DESKTOP_ONLY, IS_DESKTOP, SHELL } from "./platform";
 import { connectRemote, remoteInput, remoteRequest } from "./web/remote";
 import type {
   AgentUsage,
@@ -252,8 +252,16 @@ export function restartDaemon(): Promise<void> {
   return IS_DESKTOP ? invoke("restart_daemon") : Promise.reject(new Error(DESKTOP_ONLY));
 }
 
+let visible: SessionId[] = [];
+
+/** The sessions on screen, as last set. */
+export function visibleNow(): SessionId[] {
+  return visible;
+}
+
 /** Sessions on screen: no notifications for them while the window has focus. */
 export function setVisibleSessions(sessions: SessionId[]): Promise<void> {
+  visible = sessions;
   return IS_DESKTOP ? invoke("set_visible_sessions", { sessions }) : Promise.resolve();
 }
 
@@ -284,14 +292,14 @@ export function restartApp(): Promise<void> {
   return invoke("restart_app");
 }
 
-/** In a browser, the few app settings that apply there are kept in the browser. */
+/** Over remote access, the few app settings that apply there are kept on that device. */
 const WEB_SETTINGS_KEY = "pastre.webSettings";
 const WEB_DEFAULTS: AppSettings = {
-  notifications: false,
-  notify_waiting: false,
-  notify_finished: false,
-  notify_crashed: false,
-  close_to_tray: false,
+  notifications: SHELL !== null,
+  notify_waiting: SHELL !== null,
+  notify_finished: SHELL !== null,
+  notify_crashed: SHELL !== null,
+  close_to_tray: SHELL !== null,
   tray_hint_shown: true,
   editor: "",
   usage_hidden: [],
@@ -310,6 +318,7 @@ export async function getSettings(): Promise<AppSettings> {
 export async function setSettings(settings: AppSettings): Promise<AppSettings> {
   if (IS_DESKTOP) return invoke<AppSettings>("set_settings", { settings });
   localStorage.setItem(WEB_SETTINGS_KEY, JSON.stringify(settings));
+  if (SHELL) await invoke("shell_close_to_tray", { enabled: settings.close_to_tray });
   return settings;
 }
 
@@ -389,6 +398,7 @@ export function revealFile(path: string): Promise<void> {
 
 /** Shows a folder in the file manager. */
 export function openUrl(url: string): Promise<void> {
+  if (SHELL) return invoke("shell_open_url", { url });
   if (!IS_DESKTOP) {
     window.open(url, "_blank", "noopener");
     return Promise.resolve();
