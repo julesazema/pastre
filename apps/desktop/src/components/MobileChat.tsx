@@ -1,91 +1,23 @@
 // A claude session as a conversation (the phone's, and ChatPane on a computer): what you asked, what claude
-// answered, and the tools it used (opened with a tap). Each turn starts with
-// when you asked and ends with what it took. Read from claude's transcript; the
-// input bar below still types into the session.
+// answered, and the steps it took in between, said in words (chatRows.ts), each opened with a tap.
+// Read from claude's transcript; the message bar below still types into the session.
 
-import { ArrowDown, Check, ChevronDown, ChevronRight, Image as ImageIcon, LoaderCircle, X } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { transcript } from "../daemon";
-import type { ChatItem, ChatQuestion, SessionId } from "../protocol";
+import {
+  ArrowDown, Bot, Check, ChevronDown, ChevronRight, ChevronUp, CircleHelp, FileText, Globe, Image as ImageIcon, LoaderCircle, Pencil,
+  Search, SquareTerminal, Wrench, X, type LucideIcon,
+} from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  argument, between, changedBy, chatRows, interrupted, mergeChanges, pendingTool, queuedMessages, stepText, took, turnStart,
+  type Changed, type Result, type Results, type Row, type Step, type StepKind, type Tool, type TurnSummary,
+} from "../chatRows";
+import { earlierTranscript, transcript } from "../daemon";
+import { useNow } from "../format";
+import type { ChatContext, ChatItem, ChatQuestion, SessionId } from "../protocol";
 import { useApp } from "../store";
 import { relativeTo } from "../terminals";
 import { Markdown, MarkdownFiles } from "./Markdown";
 import { DiffLines } from "./MobileFiles";
-
-type Tool = Extract<ChatItem, { kind: "tool" }>;
-type Result = Extract<ChatItem, { kind: "tool_result" }>;
-
-/** What a turn took: steps, the files it changed, how long. */
-interface TurnSummary {
-  steps: number;
-  files: string[];
-  ms: number | null;
-}
-
-/**
- * What the view shows: tools run in a row are grouped; a turn (your message and
- * what follows) starts with when you sent it and ends with what it took.
- */
-type Row =
-  | { kind: "item"; item: ChatItem }
-  | { kind: "tools"; id: string; tools: Tool[] }
-  | { kind: "turn"; id: string; at: string | null }
-  | { kind: "summary"; id: string; summary: TurnSummary };
-
-/** Consecutive tools of the same turn, shown as one row past this many. */
-const GROUP_FROM = 3;
-/** Tools that change a file; their summary is `Edit: <path>`. */
-const WRITES = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
-
-function rows(items: ChatItem[], results: Map<string, Result>, ongoing: boolean): Row[] {
-  const out: Row[] = [];
-  let run: Tool[] = [];
-  const flush = () => {
-    if (run.length >= GROUP_FROM) out.push({ kind: "tools", id: run[0].id, tools: run });
-    else for (const t of run) out.push({ kind: "item", item: t });
-    run = [];
-  };
-  // The turn being read: from its first item to its last.
-  let turn: { first: string | null; last: string | null; steps: number; files: string[]; answered: boolean } | null =
-    null;
-  const endTurn = (id: string) => {
-    flush();
-    if (turn && turn.steps > 0 && turn.answered) {
-      const ms = turn.first && turn.last ? Date.parse(turn.last) - Date.parse(turn.first) : NaN;
-      out.push({ kind: "summary", id: `end-${id}`, summary: { steps: turn.steps, files: turn.files, ms: ms >= 0 ? ms : null } });
-    }
-    turn = null;
-  };
-  for (const item of items) {
-    if (item.kind === "tool_result") continue;
-    if (item.kind === "user") {
-      endTurn(item.id);
-      out.push({ kind: "turn", id: `turn-${item.id}`, at: item.at ?? null });
-    }
-    turn ??= { first: item.at ?? null, last: null, steps: 0, files: [], answered: false };
-    turn.last = item.at ?? turn.last;
-    if (item.kind === "tool") {
-      turn.steps++;
-      const path = item.summary.slice(item.name.length + 2);
-      if (WRITES.has(item.name) && path && !results.get(item.tool_id)?.error && !turn.files.includes(path)) {
-        turn.files.push(path);
-      }
-      if (item.questions?.length) {
-        // Never folded away with the other steps.
-        flush();
-        out.push({ kind: "item", item });
-      } else run.push(item);
-      continue;
-    }
-    if (item.kind === "assistant") turn.answered = true;
-    flush();
-    out.push({ kind: "item", item });
-  }
-  // The last turn is over once the agent stops.
-  if (ongoing) flush();
-  else endTurn("last");
-  return out;
-}
 
 /** `14:32`, `Yesterday 14:32`, `Mon 14:32` or `3 Dec 14:32`. */
 function when(at: string): string | null {
@@ -100,20 +32,31 @@ function when(at: string): string | null {
   return `${t.toLocaleDateString([], { day: "numeric", month: "short" })} ${time}`;
 }
 
-/** `45 s`, `4 min`, `1 h 12`. */
-function took(ms: number): string {
-  const s = Math.round(ms / 1000);
-  if (s < 60) return `${s} s`;
-  const min = Math.round(s / 60);
-  return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, "0")}`;
+const FULL_KEY = "pastre.fullAt";
+
+/** The size at which claude last compacted a conversation for lack of room, by model:
+ *  claude writes no limit, so one conversation tells for the next ones. */
+function rememberFull(context: ChatContext): ChatContext {
+  let known: Record<string, number> = {};
+  try {
+    known = JSON.parse(localStorage.getItem(FULL_KEY) ?? "{}") ?? {};
+  } catch {
+    // Unreadable: learned again.
+  }
+  const before = known[context.model] ?? null;
+  const full = Math.max(before ?? 0, context.full_at ?? 0) || null;
+  if (context.model && full && full !== before) localStorage.setItem(FULL_KEY, JSON.stringify({ ...known, [context.model]: full }));
+  return { ...context, full_at: full };
 }
 
-/** Follows the conversation: all of it on open, then what claude adds. */
+/** Follows the conversation: its end on open, then what claude adds; its older parts when asked. */
 function useTranscript(id: SessionId, shown: boolean) {
   const status = useApp((s) => s.sessions[id]?.status);
   const conversationId = useApp((s) => s.sessions[id]?.agent_session_id ?? null);
   const [items, setItems] = useState<ChatItem[]>([]);
-  const [earlier, setEarlier] = useState(false);
+  const [context, setContext] = useState<ChatContext | null>(null);
+  /** Where what is shown starts, while there is more before it (null from an older daemon). */
+  const [earlier, setEarlier] = useState<{ start: number | null } | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const cursor = useRef<{ conversation: string | null; next: number | null }>({ conversation: null, next: null });
@@ -134,13 +77,16 @@ function useTranscript(id: SessionId, shown: boolean) {
         cursor.current = { conversation: chunk.conversation, next: chunk.next };
         if (fresh) {
           setItems(chunk.items);
-          setEarlier(chunk.earlier);
+          setEarlier(chunk.earlier ? { start: chunk.start ?? null } : null);
         } else if (chunk.items.length > 0) {
           setItems((old) => {
             const seen = new Set(old.map((i) => i.id));
             return [...old, ...chunk.items.filter((i) => !seen.has(i.id))];
           });
         }
+        const said = chunk.context;
+        if (said) setContext((old) => rememberFull({ ...said, model: said.model || (old?.model ?? "") }));
+        else if (fresh) setContext(null);
         setError(null);
         setLoaded(true);
       } catch (e) {
@@ -171,31 +117,67 @@ function useTranscript(id: SessionId, shown: boolean) {
     // A status change polls at once (a turn ended, the agent asks something).
   }, [id, status, conversationId, shown]);
 
-  return { items, earlier, loaded, error };
+  const start = earlier?.start ?? null;
+  const loadEarlier = useCallback(async (onAdd: () => void) => {
+    if (start === null) return;
+    const { conversation } = cursor.current;
+    const chunk = await earlierTranscript(id, start);
+    // Another conversation started meanwhile.
+    if (cursor.current.conversation !== conversation || chunk.conversation !== conversation) return;
+    onAdd();
+    setItems((old) => {
+      const seen = new Set(old.map((i) => i.id));
+      return [...chunk.items.filter((i) => !seen.has(i.id)), ...old];
+    });
+    setEarlier(chunk.earlier ? { start: chunk.start ?? null } : null);
+  }, [id, start]);
+
+  return { items, context, earlier, loadEarlier, loaded, error };
 }
+
+/** What the message bar needs of the conversation. */
+export interface ChatState {
+  /** The questions claude waits an answer to (none: empty). */
+  asked: ChatQuestion[];
+  /** The tool it is on, or asks permission for. */
+  pending: Tool | null;
+  context: ChatContext | null;
+  /** Its turn was interrupted. */
+  stopped: boolean;
+}
+
+export const NO_CHAT: ChatState = { asked: [], pending: null, context: null, stopped: false };
 
 interface Props {
   id: SessionId;
   /** Opens a file named in the conversation (relative to the session's folder, maybe with `:line`). */
   onOpenFile: (path: string) => void;
-  /** The questions claude waits an answer to (none: empty). */
-  onAsked: (questions: ChatQuestion[]) => void;
+  onState: (state: ChatState) => void;
   /** In a tab that is not on screen: false, and nothing is read. */
   shown?: boolean;
 }
 
 const NONE: ChatQuestion[] = [];
 
-export function MobileChat({ id, onOpenFile, onAsked, shown = true }: Props) {
+/** Your last message, read by claude or not. */
+function lastMine(items: ChatItem[]): string | null {
+  for (let i = items.length - 1; i >= 0; i--) if (items[i].kind === "user" || items[i].kind === "queued") return items[i].id;
+  return null;
+}
+
+export function MobileChat({ id, onOpenFile, onState, shown = true }: Props) {
   const info = useApp((s) => s.sessions[id]);
-  const { items, earlier, loaded, error } = useTranscript(id, shown);
+  const { items, context, earlier, loadEarlier, loaded, error } = useTranscript(id, shown);
   const scroller = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
   const height = useRef(0);
   const [showDown, setShowDown] = useState(false);
+  const [loadingEarlier, setLoadingEarlier] = useState(false);
+  /** The distance to the end to keep once the older messages are above. */
+  const fromEnd = useRef<number | null>(null);
 
   const results = useMemo(() => {
-    const map = new Map<string, Result>();
+    const map: Results = new Map();
     for (const i of items) if (i.kind === "tool_result") map.set(i.tool_id, i);
     return map;
   }, [items]);
@@ -203,15 +185,35 @@ export function MobileChat({ id, onOpenFile, onAsked, shown = true }: Props) {
     const last = [...items].reverse().find((i) => i.kind === "tool" && i.questions?.length);
     return last?.kind === "tool" && !results.has(last.tool_id) ? last.questions! : NONE;
   }, [items, results]);
-  useEffect(() => onAsked(asked), [asked, onAsked]);
-  const working = info?.status === "working" || info?.status === "starting";
-  const list = useMemo(() => rows(items, results, working), [items, results, working]);
+  const pending = useMemo(() => pendingTool(items, results), [items, results]);
+  const stopped = interrupted(items);
+  useEffect(() => onState({ asked, pending, context, stopped }), [asked, pending, context, stopped, onState]);
+  const status = info?.status;
+  const waiting = status === "waiting";
+  const working = (status === "working" && !stopped) || status === "starting";
+  const ongoing = working || waiting;
+  const list = useMemo(() => chatRows(items, results, ongoing), [items, results, ongoing]);
+  const queued = useMemo(() => (ongoing ? queuedMessages(items) : []), [items, ongoing]);
+  const since = useMemo(() => turnStart(items), [items]);
+  const last = list[list.length - 1];
+
+  // What you send is shown, wherever you were reading.
+  const mine = useMemo(() => lastMine(items), [items]);
+  const mineBefore = useRef(mine);
+  if (mine !== mineBefore.current) {
+    mineBefore.current = mine;
+    atBottom.current = true;
+  }
 
   // Stay at the bottom while it is followed; leave it where it is when read higher up.
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (el && atBottom.current) el.scrollTop = el.scrollHeight;
-  }, [list, info?.status]);
+    if (!el) return;
+    if (fromEnd.current !== null) {
+      el.scrollTop = el.scrollHeight - fromEnd.current;
+      fromEnd.current = null;
+    } else if (atBottom.current) el.scrollTop = el.scrollHeight;
+  }, [list, queued, status]);
 
   // Also when the room for it changes: a question below it, the keyboard, the phone turned.
   useEffect(() => {
@@ -233,11 +235,32 @@ export function MobileChat({ id, onOpenFile, onAsked, shown = true }: Props) {
     setShowDown(!atBottom.current);
   };
 
+  const showEarlier = async () => {
+    if (loadingEarlier) return;
+    setLoadingEarlier(true);
+    try {
+      await loadEarlier(() => {
+        const el = scroller.current;
+        if (el) fromEnd.current = el.scrollHeight - el.scrollTop;
+        atBottom.current = false;
+      });
+    } catch (e) {
+      useApp.setState({ toast: String(e).replace(/^Error: /, "") });
+    } finally {
+      setLoadingEarlier(false);
+    }
+  };
+
   return (
     <MarkdownFiles.Provider value={onOpenFile}>
     <div className="m-chat-wrap">
       <div className="m-chat" ref={scroller} onScroll={onScroll}>
-        {earlier && <p className="m-chat-notice">Earlier messages are not shown here.</p>}
+        {earlier?.start === null && <p className="m-chat-notice">Earlier messages are not shown here.</p>}
+        {earlier && earlier.start !== null && (
+          <button className="m-earlier" disabled={loadingEarlier} onClick={() => void showEarlier()}>
+            {loadingEarlier && <LoaderCircle size={14} className="spin" />} Show earlier messages
+          </button>
+        )}
         {!loaded && !error && <p className="m-empty">Reading the conversation…</p>}
         {error && <p className="m-empty">{error}</p>}
         {loaded && items.length === 0 && !error && (
@@ -245,8 +268,12 @@ export function MobileChat({ id, onOpenFile, onAsked, shown = true }: Props) {
         )}
         {list.map((row) => {
           switch (row.kind) {
-            case "tools":
-              return <ToolGroup key={row.id} tools={row.tools} results={results} />;
+            case "work":
+              return row.live ? (
+                <LiveWork key={row.id} row={row} results={results} since={since} waiting={waiting} onOpenFile={onOpenFile} />
+              ) : (
+                <Work key={row.id} row={row} results={results} onOpenFile={onOpenFile} />
+              );
             case "turn": {
               const time = row.at && when(row.at);
               return (
@@ -261,11 +288,21 @@ export function MobileChat({ id, onOpenFile, onAsked, shown = true }: Props) {
               return <Entry key={row.item.id} item={row.item} results={results} />;
           }
         })}
-        {working && (
-          <div className="m-chat-working">
-            <LoaderCircle size={14} className="spin" /> {info?.activity ?? "Working…"}
+        {working && !(last?.kind === "work" && last.live) && (
+          <div className="m-work-head alone">
+            <LoaderCircle size={15} className="spin" />
+            <span className="m-work-now">{items.length > 0 ? "Thinking…" : "Starting…"}</span>
+            {items.length > 0 && <Elapsed since={since} />}
           </div>
         )}
+        {queued.map((m) => (
+          <div key={m.id} className="m-queued">
+            <div className="m-msg user">
+              <div className="m-msg-text">{m.text}</div>
+            </div>
+            <span>Waiting: Claude reads it after this step</span>
+          </div>
+        ))}
       </div>
       {showDown && (
         <button
@@ -285,7 +322,7 @@ export function MobileChat({ id, onOpenFile, onAsked, shown = true }: Props) {
 }
 
 /** Files listed at the end of a turn before "+ n more". */
-const FILES_SHOWN = 4;
+const FILES_SHOWN = 5;
 
 /** A changed file as listed: from the session's folder, else its folder and name. */
 function shortFile(cwd: string, path: string): string {
@@ -294,37 +331,60 @@ function shortFile(cwd: string, path: string): string {
   return path.split("/").filter(Boolean).slice(-2).join("/");
 }
 
-/** The end of a turn: how many steps, how long, the files changed (each opens). */
+/** `+12 −3`; nothing when it isn't known. */
+export function Lines({ of }: { of: Pick<Changed, "added" | "removed"> }) {
+  if (of.added === null && of.removed === null) return null;
+  return (
+    <span className="m-lines">
+      {(of.added ?? 0) > 0 && <span className="add">+{of.added}</span>}
+      {(of.removed ?? 0) > 0 && <span className="del">−{of.removed}</span>}
+    </span>
+  );
+}
+
+function total(files: Changed[]): Pick<Changed, "added" | "removed"> {
+  const known = files.filter((f) => f.added !== null);
+  if (known.length === 0) return { added: null, removed: null };
+  return { added: known.reduce((n, f) => n + (f.added ?? 0), 0), removed: known.reduce((n, f) => n + (f.removed ?? 0), 0) };
+}
+
+/** The end of a turn: how long it took, and the files changed (each opens). */
 function Summary({ summary, cwd, onOpenFile }: { summary: TurnSummary; cwd: string; onOpenFile: (path: string) => void }) {
-  const { steps, files, ms } = summary;
+  const { files, ms, stopped } = summary;
+  const long = ms !== null && ms >= 1000 ? took(ms) : null;
   const [all, setAll] = useState(false);
   const shown = all || files.length <= FILES_SHOWN + 1 ? files : files.slice(0, FILES_SHOWN);
-  const parts = [steps === 1 ? "1 step" : `${steps} steps`, ms !== null && ms >= 1000 ? took(ms) : null];
   return (
     <div className="m-summary">
       <span className="m-summary-line">
-        <Check size={13} /> {parts.filter(Boolean).join(" · ")}
+        {!stopped && <Check size={14} />}
+        {stopped ? (long ? `Stopped after ${long}` : "Stopped") : long ? `Done in ${long}` : "Done"}
         {files.length > 0 && ` · ${files.length === 1 ? "1 file changed" : `${files.length} files changed`}`}
+        {files.length > 1 && <Lines of={total(files)} />}
       </span>
       {files.length > 0 && (
-        <span className="m-summary-files">
+        <div className="m-summary-files">
           {shown.map((f) => (
-            <button key={f} type="button" className="md-file" title={f} onClick={() => onOpenFile(f)}>
-              <code>{shortFile(cwd, f)}</code>
+            <button key={f.path} type="button" title={f.path} onClick={() => onOpenFile(f.path)}>
+              <Pencil size={13} />
+              <span className="m-file-path">
+                <bdi>{shortFile(cwd, f.path)}</bdi>
+              </span>
+              <Lines of={f} />
             </button>
           ))}
           {shown.length < files.length && (
             <button type="button" className="m-summary-more" onClick={() => setAll(true)}>
-              + {files.length - shown.length} more
+              {files.length - shown.length} more
             </button>
           )}
-        </span>
+        </div>
       )}
     </div>
   );
 }
 
-function Entry({ item, results }: { item: ChatItem; results: Map<string, Result> }) {
+function Entry({ item, results }: { item: ChatItem; results: Results }) {
   switch (item.kind) {
     case "user":
       return (
@@ -344,8 +404,7 @@ function Entry({ item, results }: { item: ChatItem; results: Map<string, Result>
         </div>
       );
     case "tool":
-      if (item.questions?.length) return <Questions questions={item.questions} result={results.get(item.tool_id)} />;
-      return <ToolRow tool={item} result={results.get(item.tool_id)} />;
+      return item.questions?.length ? <Questions questions={item.questions} result={results.get(item.tool_id)} /> : null;
     case "notice":
       return <p className="m-chat-notice">{item.text}</p>;
     default:
@@ -382,62 +441,150 @@ function Questions({ questions, result }: { questions: ChatQuestion[]; result?: 
   );
 }
 
-function ToolState({ result }: { result?: Result }) {
-  if (!result) return <LoaderCircle size={13} className="spin muted" />;
-  return result.error ? <X size={13} className="m-tool-err" /> : <Check size={13} className="m-tool-ok" />;
+const STEP_ICONS: Record<StepKind, LucideIcon> = {
+  read: FileText,
+  edit: Pencil,
+  run: SquareTerminal,
+  search: Search,
+  web: Globe,
+  agent: Bot,
+  other: Wrench,
+};
+
+type WorkRow = Extract<Row, { kind: "work" }>;
+interface WorkProps {
+  row: WorkRow;
+  results: Results;
+  onOpenFile: (path: string) => void;
 }
 
-function ToolRow({ tool, result }: { tool: Tool; result?: Result }) {
+/** Steps done: one line, all of them when opened. */
+function Work({ row, results, onOpenFile }: WorkProps) {
   const [open, setOpen] = useState(false);
-  const hasMore = Boolean(tool.detail || result?.text);
+  const failed = row.steps.flatMap((s) => s.tools).filter((t) => results.get(t.tool_id)?.error).length;
+  const only = row.steps.length === 1 ? row.steps[0] : null;
+  if (only) {
+    return (
+      <div className="m-work done">
+        <StepRow step={only} results={results} onOpenFile={onOpenFile} />
+      </div>
+    );
+  }
   return (
-    <div className={`m-tool${open ? " open" : ""}`}>
-      <button className="m-tool-head" onClick={() => hasMore && setOpen(!open)} disabled={!hasMore}>
-        <ToolState result={result} />
-        <span className="m-tool-summary">{tool.summary}</span>
-        {hasMore && (open ? <ChevronDown size={14} /> : <ChevronRight size={14} />)}
+    <div className={`m-work done${open ? " open" : ""}`}>
+      <button className="m-work-line" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Check size={14} className="m-tool-ok" />
+        <span>
+          {row.count} steps
+          {row.ms !== null && row.ms >= 1000 && ` · ${took(row.ms)}`}
+          {failed > 0 && ` · ${failed} failed`}
+        </span>
+        {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
       </button>
       {open && (
-        <div className="m-tool-body">
-          {tool.detail &&
-            (tool.diff ? (
-              <DiffLines text={tool.detail.replace(/^([-+]) /gm, "$1")} />
-            ) : (
-              <pre className="m-tool-detail">{tool.detail}</pre>
-            ))}
-          {result?.text && <pre className={`m-tool-result${result.error ? " error" : ""}`}>{result.text}</pre>}
+        <div className="m-steps">
+          {row.steps.map((s) => (
+            <StepRow key={s.id} step={s} results={results} onOpenFile={onOpenFile} />
+          ))}
         </div>
       )}
     </div>
   );
 }
 
-function ToolGroup({ tools, results }: { tools: Tool[]; results: Map<string, Result> }) {
-  const [open, setOpen] = useState(false);
-  const last = tools[tools.length - 1];
-  const failed = tools.filter((t) => results.get(t.tool_id)?.error).length;
-  if (open) {
-    return (
-      <div className="m-tool-group open">
-        <button className="m-tool-group-head" onClick={() => setOpen(false)}>
-          <ChevronDown size={14} /> {tools.length} steps
-        </button>
-        {tools.map((t) => (
-          <ToolRow key={t.id} tool={t} result={results.get(t.tool_id)} />
-        ))}
-      </div>
-    );
-  }
+/** Steps done shown under the one claude is on. */
+const LATEST = 3;
+
+/** What claude is doing: the step it is on, and the last ones. */
+function LiveWork({ row, results, since, waiting, onOpenFile }: WorkProps & { since: string | null; waiting: boolean }) {
+  const [all, setAll] = useState(false);
+  const running = row.steps.flatMap((s) => s.tools).filter((t) => !results.has(t.tool_id));
+  const done = row.steps.filter((s) => s.tools.every((t) => results.has(t.tool_id)));
+  const shown = all ? done : done.slice(-LATEST);
+  const hidden = done.length - Math.min(done.length, LATEST);
+  const now = waiting ? "Waiting for your answer" : running.length > 0 ? stepText(running[0]) : "Thinking…";
   return (
-    <div className="m-tool-group">
-      <button className="m-tool-head" onClick={() => setOpen(true)}>
-        <ToolState result={results.get(last.tool_id)} />
-        <span className="m-tool-summary">
-          <span className="m-tool-count">{tools.length} steps</span>
-          {failed > 0 && <span className="m-tool-err"> · {failed} failed</span>} · {last.summary}
+    <div className="m-work live">
+      <div className="m-work-head">
+        {waiting ? <CircleHelp size={16} className="m-work-waits" /> : <LoaderCircle size={16} className="spin" />}
+        <span className="m-work-now">
+          {now}
+          {!waiting && running.length > 1 && <span className="muted"> and {running.length - 1} more</span>}
         </span>
-        <ChevronRight size={14} />
-      </button>
+        <Elapsed since={since} />
+      </div>
+      {shown.length > 0 && (
+        <div className="m-steps">
+          {shown.map((s) => (
+            <StepRow key={s.id} step={s} results={results} onOpenFile={onOpenFile} />
+          ))}
+        </div>
+      )}
+      {hidden > 0 && (
+        <button className="m-work-more" aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? "Hide earlier steps" : hidden === 1 ? "1 earlier step" : `${hidden} earlier steps`}
+          {all ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+        </button>
+      )}
     </div>
+  );
+}
+
+/** Since the message claude answers. */
+function Elapsed({ since }: { since: string | null }) {
+  const now = useNow(1000);
+  const ms = between(since, new Date(now).toISOString());
+  return ms === null ? null : <span className="m-elapsed">{took(ms)}</span>;
+}
+
+/** A step this long says so. */
+const LONG_MS = 5000;
+
+function StepRow({ step, results, onOpenFile }: { step: Step; results: Results; onOpenFile: (path: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const done = step.tools.map((t) => results.get(t.tool_id));
+  const failed = done.some((r) => r?.error);
+  const changes = mergeChanges(step.tools.flatMap((t) => changedBy(t, results.get(t.tool_id))));
+  const ms = step.tools.length === 1 ? between(step.tools[0].at, done[0]?.at) : null;
+  const more = step.tools.length > 1 || step.tools.some((t, i) => t.detail || done[i]?.text);
+  const Icon = failed ? X : STEP_ICONS[step.kind];
+  return (
+    <div className={`m-step${open ? " open" : ""}`}>
+      <button className="m-step-head" aria-expanded={more ? open : undefined} disabled={!more} onClick={() => setOpen(!open)}>
+        <Icon size={15} className={failed ? "m-tool-err" : "muted"} />
+        <span className="m-step-text">{step.text}</span>
+        {changes.length > 0 ? <Lines of={total(changes)} /> : null}
+        {ms !== null && ms >= LONG_MS && <span className="m-elapsed">{took(ms)}</span>}
+      </button>
+      {open &&
+        step.tools.map((t, i) =>
+          step.tools.length > 1 ? (
+            <button key={t.id} type="button" className="m-step-file" title={argument(t)} onClick={() => onOpenFile(argument(t))}>
+              <bdi>{argument(t)}</bdi>
+            </button>
+          ) : (
+            <ToolBody key={t.id} tool={t} result={done[i]} />
+          ),
+        )}
+    </div>
+  );
+}
+
+/** A tool opened: the command or the change, and what it returned. */
+function ToolBody({ tool, result }: { tool: Tool; result?: Result }) {
+  return (
+    <div className="m-tool-body">
+      {tool.detail && <ToolDetail tool={tool} />}
+      {result?.text && <pre className={`m-tool-result${result.error ? " error" : ""}`}>{result.text}</pre>}
+    </div>
+  );
+}
+
+export function ToolDetail({ tool }: { tool: Tool }) {
+  if (!tool.detail) return null;
+  return tool.diff ? (
+    <DiffLines text={tool.detail.replace(/^([-+]) /gm, "$1")} />
+  ) : (
+    <pre className="m-tool-detail">{tool.detail}</pre>
   );
 }

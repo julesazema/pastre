@@ -485,9 +485,24 @@ export async function gitDiff(path: string): Promise<{ diff: string; truncated: 
 export type TranscriptChunk = Extract<Reply, { kind: "transcript" }>;
 
 /** A claude session's conversation: its latest part, or what follows `from`. */
-export async function transcript(session: SessionId, from: number | null): Promise<TranscriptChunk> {
-  const reply = await request({ method: "transcript", params: { session, from } });
+export function transcript(session: SessionId, from: number | null): Promise<TranscriptChunk> {
+  return chunk({ session, from });
+}
+
+/** The part of a conversation that ends where an earlier one started. */
+export function earlierTranscript(session: SessionId, before: number): Promise<TranscriptChunk> {
+  return chunk({ session, before });
+}
+
+async function chunk(params: { session: SessionId; from?: number | null; before?: number }): Promise<TranscriptChunk> {
+  const reply = await request({ method: "transcript", params });
   if (reply.kind === "error") throw new Error(reply.message);
   if (reply.kind !== "transcript") throw new Error("unexpected reply to transcript");
   return reply;
+}
+
+/** The commands of the user, the project and the plugins (an older daemon: none). */
+export async function agentCommands(session: SessionId): Promise<{ name: string; description: string }[]> {
+  const reply = await request({ method: "agent_commands", params: { session } });
+  return reply.kind === "agent_commands" ? reply.commands : [];
 }

@@ -1,6 +1,7 @@
 //! One task per connected client.
 
 use crate::{
+    agent_commands,
     conversations, files, hub::Hub, integrations, profiles, recent, session::Session, shell, status, transcript,
     uploads, worktrees,
 };
@@ -291,7 +292,8 @@ fn is_slow(request: &Request) -> bool {
         | Request::ReadPicture { .. }
         | Request::ReadPdf { .. }
         | Request::GitDiff { .. }
-        | Request::Transcript { .. } => true,
+        | Request::Transcript { .. }
+        | Request::AgentCommands { .. } => true,
         _ => false,
     }
 }
@@ -449,23 +451,42 @@ fn dispatch(hub: &Arc<Hub>, request: Request) -> Result<Reply> {
             let (diff, truncated) = files::file_diff(&path)?;
             Reply::Diff { diff, truncated }
         }
-        Request::Transcript { session, from } => {
+        Request::Transcript { session, from, before } => {
             let info = hub.get(session)?.info();
             anyhow::ensure!(info.agent == AgentKind::Claude, "only claude sessions have a conversation view");
             let found = info.agent_session_id.as_deref().and_then(|id| transcript::find(&hub.cfg, id));
             match found {
-                None => Reply::Transcript { conversation: None, items: Vec::new(), next: 0, reset: true, earlier: false },
+                None => Reply::Transcript {
+                    conversation: None,
+                    items: Vec::new(),
+                    next: 0,
+                    reset: true,
+                    earlier: false,
+                    start: 0,
+                    context: None,
+                },
                 Some(path) => {
-                    let chunk = transcript::read(&path, from, info.cwd.to_str())?;
+                    let cwd = info.cwd.to_str();
+                    let chunk = match before {
+                        Some(before) => transcript::read_before(&path, before, cwd)?,
+                        None => transcript::read(&path, from, cwd)?,
+                    };
                     Reply::Transcript {
                         conversation: info.agent_session_id,
                         items: chunk.items,
                         next: chunk.next,
                         reset: chunk.reset,
                         earlier: chunk.earlier,
+                        start: chunk.start,
+                        context: chunk.context,
                     }
                 }
             }
+        }
+        Request::AgentCommands { session } => {
+            let info = hub.get(session)?.info();
+            anyhow::ensure!(info.agent == AgentKind::Claude, "only claude sessions have commands");
+            Reply::AgentCommands { commands: agent_commands::list(&hub.cfg.claude_dir, &info.cwd) }
         }
         Request::Update { action } => {
             match action {

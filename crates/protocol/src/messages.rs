@@ -759,11 +759,19 @@ pub enum Request {
         path: PathBuf,
     },
     /// A claude session's conversation, from claude's transcript. `from: None`
-    /// reads its latest part; `from: Some(next)` continues after an earlier reply.
+    /// reads its latest part; `from: Some(next)` continues after an earlier reply;
+    /// `before: Some(start)` reads the part that ends where an earlier reply started.
     Transcript {
         session: SessionId,
         #[serde(default)]
         from: Option<u64>,
+        #[serde(default)]
+        before: Option<u64>,
+    },
+    /// The slash commands a claude session knows besides claude's own: the user's,
+    /// the project's and the plugins' commands and skills.
+    AgentCommands {
+        session: SessionId,
     },
 }
 
@@ -805,6 +813,33 @@ pub struct ChatOption {
     pub description: String,
 }
 
+/// A file a tool changed (`path`: from the session's folder when inside it).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChatChange {
+    pub path: String,
+    pub added: u32,
+    pub removed: u32,
+}
+
+/// How full the conversation is, as of the agent's last answer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChatContext {
+    #[serde(default)]
+    pub model: String,
+    pub tokens: u64,
+    /// How many there were when claude last compacted it because it was full.
+    #[serde(default)]
+    pub full_at: Option<u64>,
+}
+
+/// A slash command (`name` without its `/`).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct AgentCommand {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ChatBody {
@@ -826,6 +861,9 @@ pub enum ChatBody {
         detail: Option<String>,
         #[serde(default)]
         diff: bool,
+        /// What it is for, in the agent's words (Bash's description).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
         /// What it asks the user, for AskUserQuestion.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         questions: Vec<ChatQuestion>,
@@ -839,7 +877,14 @@ pub enum ChatBody {
         /// The user's answers, by question.
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         answers: BTreeMap<String, String>,
+        /// The files it changed.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        changes: Vec<ChatChange>,
     },
+    /// Written while the agent works: it reads it later (then a `User` entry comes).
+    Queued { text: String },
+    /// No longer waiting: read by the agent, or taken back (`None`: all of them).
+    Unqueued { text: Option<String> },
     /// Something that happened to the conversation (interrupted, compacted…).
     Notice { text: String },
 }
@@ -992,14 +1037,20 @@ pub enum Reply {
     /// `reset`: replace what you have (first read, or the transcript changed);
     /// else `items` follow the earlier ones. `next`: pass it as `from` to continue.
     /// `earlier`: older entries were left out. `conversation`: claude's id, `None`
-    /// until claude has written its transcript.
+    /// until claude has written its transcript. `start`: pass it as `before` for the
+    /// older ones. `context`: `None` when this part doesn't say.
     Transcript {
         conversation: Option<String>,
         items: Vec<ChatItem>,
         next: u64,
         reset: bool,
         earlier: bool,
+        #[serde(default)]
+        start: u64,
+        #[serde(default)]
+        context: Option<ChatContext>,
     },
+    AgentCommands { commands: Vec<AgentCommand> },
     Error { message: String },
 }
 

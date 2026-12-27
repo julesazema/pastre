@@ -571,7 +571,8 @@ export type Request =
   | { method: "read_pdf"; params: { path: string; from: number } }
   | { method: "open_video"; params: { path: string } }
   | { method: "git_diff"; params: { path: string } }
-  | { method: "transcript"; params: { session: SessionId; from?: number | null } };
+  | { method: "transcript"; params: { session: SessionId; from?: number | null; before?: number | null } }
+  | { method: "agent_commands"; params: { session: SessionId } };
 
 /** A question claude asks with its AskUserQuestion tool. */
 export interface ChatQuestion {
@@ -580,12 +581,28 @@ export interface ChatQuestion {
   options: { label: string; description: string }[];
 }
 
+/** A file a tool changed (from the session's folder when inside it). */
+export interface ChatChange {
+  path: string;
+  added: number;
+  removed: number;
+}
+
+/** How full a conversation is; `full_at`: its size when claude last compacted it for lack of room. */
+export interface ChatContext {
+  model: string;
+  tokens: number;
+  full_at: number | null;
+}
+
 /** One entry of a conversation (see `Request::Transcript`). */
 export type ChatBody =
   | { kind: "user"; text: string; images: number }
   | { kind: "assistant"; text: string }
-  | { kind: "tool"; tool_id: string; name: string; summary: string; detail: string | null; diff: boolean; questions?: ChatQuestion[] }
-  | { kind: "tool_result"; tool_id: string; text: string; error: boolean; answers?: Record<string, string> }
+  | { kind: "tool"; tool_id: string; name: string; summary: string; detail: string | null; diff: boolean; title?: string; questions?: ChatQuestion[] }
+  | { kind: "tool_result"; tool_id: string; text: string; error: boolean; answers?: Record<string, string>; changes?: ChatChange[] }
+  | { kind: "queued"; text: string }
+  | { kind: "unqueued"; text: string | null }
   | { kind: "notice"; text: string };
 
 export type ChatItem = { id: string; at: string | null } & ChatBody;
@@ -666,6 +683,7 @@ export type Reply =
   | { kind: "picture"; mime: string; data: string; size: number }
   | { kind: "pdf"; data: string; size: number }
   | { kind: "video"; url: string; size: number }
+  | { kind: "agent_commands"; commands: { name: string; description: string }[] }
   | {
       kind: "transcript";
       conversation: string | null;
@@ -673,6 +691,9 @@ export type Reply =
       next: number;
       reset: boolean;
       earlier: boolean;
+      /** Pass it as `before` for the older ones (an older daemon has neither). */
+      start?: number;
+      context?: ChatContext | null;
     }
   | { kind: "error"; message: string };
 

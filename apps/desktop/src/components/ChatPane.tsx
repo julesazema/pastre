@@ -3,15 +3,15 @@
 
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { showToast } from "../actions";
+import { showToast, toggleChat } from "../actions";
 import { openFile } from "../daemon";
 import { IS_DESKTOP } from "../platform";
 import { withQuestion, type Prompt } from "../prompts";
-import type { ChatQuestion, SessionId, SessionInfo } from "../protocol";
+import type { SessionId, SessionInfo } from "../protocol";
 import { overlayOpen, useApp } from "../store";
 import { focusTerminal, terminals } from "../terminals";
 import { MessageBar } from "./MessageBar";
-import { MobileChat } from "./MobileChat";
+import { MobileChat, NO_CHAT, type ChatState } from "./MobileChat";
 import { FileView, resolveFile } from "./MobileFiles";
 import { modeOn, promptOn } from "./MobileTerminal";
 
@@ -38,10 +38,10 @@ function useScreen(id: SessionId, waiting: boolean) {
 
 export function ChatPane({ info, visible }: { info: SessionInfo; visible: boolean }) {
   const { id } = info;
-  const [asked, setAsked] = useState<ChatQuestion[]>([]);
+  const [chat, setChat] = useState<ChatState>(NO_CHAT);
   const [file, setFile] = useState<string | null>(null);
   // A question is in the transcript seconds before claude says that it waits.
-  const { prompt, mode } = useScreen(id, info.status === "waiting" || asked.length > 0);
+  const { prompt, mode } = useScreen(id, info.status === "waiting" || chat.asked.length > 0);
 
   // Shown, or back to the terminal: the keyboard goes to the one on screen.
   useEffect(() => {
@@ -67,9 +67,17 @@ export function ChatPane({ info, visible }: { info: SessionInfo; visible: boolea
 
   return (
     <div className={`desk-chat${info.status === "exited" ? " exited" : ""}`}>
-      <MobileChat id={id} shown={visible} onAsked={setAsked} onOpenFile={open} />
+      <MobileChat id={id} shown={visible} onState={setChat} onOpenFile={open} />
       {info.status !== "exited" && (
-        <MessageBar info={info} chat desk prompt={prompt && withQuestion(prompt, asked)} mode={mode} />
+        <MessageBar
+          info={info}
+          chat
+          desk
+          prompt={prompt && withQuestion(prompt, chat.asked)}
+          mode={mode}
+          state={chat}
+          onTerminal={() => toggleChat(id)}
+        />
       )}
       {file &&
         createPortal(

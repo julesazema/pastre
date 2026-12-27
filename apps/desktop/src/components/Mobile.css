@@ -581,27 +581,63 @@ button.m-update {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-height: calc(var(--m-vh, 100dvh) * 0.55);
+  max-height: calc(var(--m-vh, 100dvh) * 0.6);
   margin-bottom: 8px;
+  padding: 12px;
+  border: 1px solid color-mix(in srgb, var(--waiting) 40%, var(--border));
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--waiting) 5%, var(--panel));
   overflow-y: auto;
   overscroll-behavior: contain;
 }
 .m-question {
-  margin: 2px 4px 4px;
+  margin: 0 2px 4px;
   font-size: 15px;
   font-weight: 600;
   line-height: 1.35;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* What a permission is asked for: the command, the change. */
+.m-wanted {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.m-wanted-about {
+  margin: 0 2px;
+  color: var(--code);
+  font-size: 14px;
+}
+.m-wanted .m-tool-detail,
+.m-wanted .m-code {
+  max-height: calc(var(--m-vh, 100dvh) * 0.22);
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--bg);
+  overflow: auto;
 }
 .m-choices button {
   display: flex;
   flex-shrink: 0;
   align-items: center;
   gap: 8px;
-  padding: 10px 12px;
-  border-radius: 10px;
+  min-height: 44px;
+  padding: 9px 12px;
+  border-radius: 12px;
   text-align: left;
   font-size: 14px;
+}
+.m-choices.permission .m-wanted + button {
+  border-color: transparent;
+  background: var(--waiting);
+  color: var(--waiting-fg);
+  font-weight: 600;
+}
+.m-choices.permission .m-wanted + button .m-choice-key {
+  background: color-mix(in srgb, var(--waiting-fg) 16%, transparent);
 }
 .m-choices button.checked {
   border-color: var(--accent);
@@ -655,32 +691,132 @@ button.m-update {
   font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace;
   font-size: 13px;
 }
+/* The message: the text, and under it what goes with it. */
 .m-input {
   display: flex;
-  align-items: flex-end;
-  gap: 8px;
+  flex-direction: column;
+  padding: 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: 18px;
+  background: var(--panel-2);
+}
+.m-input:focus-within {
+  border-color: var(--accent);
 }
 .m-input textarea {
-  flex: 1;
   box-sizing: border-box;
-  min-width: 0;
-  height: 42px;
+  width: 100%;
+  height: 40px;
   max-height: calc(var(--m-vh, 100dvh) * 0.35);
-  padding: 10px 12px;
+  padding: 10px 10px;
+  border: none;
+  outline: none;
+  background: none;
+  color: var(--text);
   font-family: inherit;
   line-height: 20px;
   resize: none;
-  border-radius: 10px;
   font-size: 16px; /* below 16px, iOS zooms into the field */
 }
-.m-input button {
+.m-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.m-tools-gap {
+  flex: 1;
+}
+.m-tools button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 46px;
+  flex-shrink: 0;
   height: 42px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 12px;
+  background: none;
+  color: var(--code);
+  font-size: 13px;
+}
+.m-tools .m-plus {
+  width: 42px;
   padding: 0;
+}
+.m-tools .m-mode {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.m-tools .m-context {
+  gap: 6px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.m-context circle {
+  fill: none;
+  stroke: var(--border-strong);
+  stroke-width: 3;
+}
+.m-context circle + circle {
+  stroke: var(--accent);
+}
+.m-tools .m-context.high {
+  color: var(--waiting);
+}
+.m-context.high circle + circle {
+  stroke: var(--waiting);
+}
+.m-tools .m-send {
+  width: 42px;
+  padding: 0;
+  border-radius: 50%;
+}
+.m-tools .m-send.primary {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+.m-tools .m-send.stop {
+  background: var(--text);
+  color: var(--bg);
+}
+
+/* The commands, as `/` is typed */
+.m-commands {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(var(--m-vh, 100dvh) * 0.36);
+  margin-bottom: 8px;
+  padding: 4px;
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  background: var(--panel-2);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.m-commands button {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 1px;
+  padding: 7px 10px;
+  border: none;
   border-radius: 10px;
+  background: none;
+  text-align: left;
+  font-size: 14px;
+}
+.m-commands button.selected {
+  background: var(--accent-soft);
+}
+.m-command-about {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Pictures for the next message */
@@ -738,18 +874,6 @@ button.m-update {
   border-radius: 50%;
   background: rgb(0 0 0 / 0.65);
   color: #fff;
-}
-.m-input .m-attach {
-  width: 42px;
-  border: none;
-  background: transparent;
-  color: var(--muted);
-}
-.m-input .m-attach.on {
-  color: var(--accent);
-}
-.m-input button:disabled {
-  opacity: 0.5;
 }
 .m-waiting {
   margin-bottom: 8px;
@@ -1059,7 +1183,9 @@ button.m-update {
   -webkit-user-select: text;
 }
 .m-msg.user {
-  margin-left: 15%;
+  width: fit-content;
+  max-width: 85%;
+  margin-left: auto;
   padding: 9px 12px;
   border-radius: 14px 14px 4px 14px;
   background: var(--accent-soft);
@@ -1091,39 +1217,115 @@ button.m-update {
 .m-chat-notice + .m-turn {
   margin-top: 4px;
 }
-/* A turn ends: what it took, and the files it changed. */
+/* A turn ends: how long it took, and the files it changed. */
 .m-summary {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin: 8px 0 4px;
+  gap: 8px;
+  margin: 10px 0 4px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 13px;
 }
 .m-summary-line {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
 }
 .m-summary-line svg {
+  flex-shrink: 0;
   color: var(--idle);
 }
 .m-summary-files {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.m-summary-files button {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  min-width: 0;
-}
-.m-summary-files .md-file {
-  max-width: 100%;
-}
-.m-summary-more {
-  padding: 3px 7px;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 42px;
+  padding: 6px 12px;
   border: none;
-  border-radius: 6px;
+  border-radius: 0;
   background: none;
+  color: var(--text);
+  text-align: left;
+}
+.m-summary-files button:hover {
+  background: var(--panel);
+}
+.m-summary-files button + button {
+  border-top: 1px solid var(--border);
+}
+.m-summary-files button svg {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+.m-file-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  direction: rtl; /* cut at its start: the name stays */
+  font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace;
+  font-size: 12px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.m-summary-files .m-summary-more {
+  color: var(--muted);
+}
+.m-lines {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 6px;
+  font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace;
+  font-size: 12px;
+}
+.m-lines .add {
+  color: var(--idle);
+}
+.m-lines .del {
+  color: var(--danger);
+}
+.m-elapsed {
+  flex-shrink: 0;
   color: var(--muted);
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.m-earlier {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  min-height: 36px;
+  margin: 4px auto 10px;
+  padding: 0 14px;
+  border-radius: 18px;
+  color: var(--code);
+  font-size: 13px;
+}
+.desk-chat .m-chat > .m-earlier {
+  width: fit-content;
+}
+/* Written while claude works, not read yet. */
+.m-queued {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  margin: 12px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.m-queued .m-msg.user {
+  margin: 0;
+  border: 1px dashed var(--border-strong);
+  background: none;
+  color: var(--text);
 }
 .m-msg-images {
   display: inline-flex;
@@ -1133,70 +1335,134 @@ button.m-update {
   color: var(--muted);
   font-size: 12px;
 }
-.m-chat-working {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 12px 2px;
-  overflow: hidden;
-  color: var(--working);
-  font-size: 13px;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+/* What claude did between two answers: one line, or the block it is on. */
+.m-work {
+  margin: 8px 0;
 }
-.m-tool,
-.m-tool-group {
-  margin: 4px 0;
-  border: 1px solid var(--border);
-  border-radius: 10px;
+.m-work.live {
+  border: 1px solid color-mix(in srgb, var(--accent) 25%, var(--border));
+  border-radius: 14px;
   background: var(--panel);
   overflow: hidden;
 }
-.m-tool-group.open {
-  padding: 0 6px 6px;
-  background: transparent;
-}
-.m-tool-group.open .m-tool {
-  margin: 4px 0 0;
-}
-.m-tool-head,
-.m-tool-group-head {
+.m-work-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 38px;
-  padding: 6px 10px;
-  border: none;
-  border-radius: 0;
-  background: transparent;
-  color: var(--text);
-  text-align: left;
-  font: inherit;
-  font-size: 13px;
+  gap: 10px;
+  min-height: 42px;
+  padding: 0 12px;
+  font-size: 14px;
 }
-.m-tool-head:disabled {
-  opacity: 1;
+.m-work-head.alone {
+  padding: 0 2px;
 }
-.m-tool-group-head {
-  min-height: 32px;
-  padding: 4px;
-  color: var(--muted);
+.m-work-head > svg {
+  flex-shrink: 0;
+  color: var(--working);
 }
-.m-tool-summary {
+.m-work-head > .m-work-waits {
+  color: var(--waiting);
+}
+.m-work-now {
   flex: 1;
   min-width: 0;
   overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.m-work-now .muted {
+  font-weight: 400;
+}
+.m-work-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 34px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: left;
+}
+.m-work-line:hover {
+  background: none;
+  color: var(--text);
+}
+.m-work.live .m-steps {
+  padding: 0 4px 6px;
+}
+.m-work.done.open {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+}
+.m-work.done.open > .m-work-line {
+  width: 100%;
+  padding: 0 12px;
+}
+.m-work.done.open .m-steps {
+  padding: 0 4px 6px;
+}
+.m-work.done > .m-step > .m-step-head {
+  padding-left: 0;
+}
+.m-work-more {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 40px;
+  padding: 0 12px;
+  border: none;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 13px;
+}
+.m-step-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 34px;
+  padding: 4px 8px;
+  border: none;
+  border-radius: 8px;
+  background: none;
   color: var(--code);
+  text-align: left;
+  font-size: 13px;
+}
+.m-step-head:disabled {
+  opacity: 1;
+}
+.m-step-head > svg {
+  flex-shrink: 0;
+}
+.m-step-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.m-step-file {
+  display: block;
+  width: calc(100% - 33px);
+  margin-left: 33px;
+  padding: 7px 0;
+  border: none;
+  background: none;
+  overflow: hidden;
+  direction: rtl;
+  color: var(--accent);
   font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace;
   font-size: 12px;
-  white-space: nowrap;
+  text-align: left;
   text-overflow: ellipsis;
-}
-.m-tool-count {
-  color: var(--text);
-  font-family: var(--font-ui, inherit);
-  font-weight: 600;
+  white-space: nowrap;
 }
 .m-tool-ok {
   flex-shrink: 0;
@@ -1207,7 +1473,11 @@ button.m-update {
   color: var(--danger);
 }
 .m-tool-body {
-  border-top: 1px solid var(--border);
+  margin: 2px 8px 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  overflow: hidden;
 }
 .m-tool-body .m-code {
   padding: 6px 0;
@@ -1224,8 +1494,11 @@ button.m-update {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.m-tool-result {
+.m-tool-detail + .m-tool-result,
+.m-code + .m-tool-result {
   border-top: 1px dashed var(--border);
+}
+.m-tool-result {
   color: var(--muted);
 }
 .m-tool-result.error {
@@ -1378,22 +1651,8 @@ button.m-update {
   text-underline-offset: 3px;
   cursor: pointer;
 }
-.md-file code,
-.m-summary-files code {
+.md-file code {
   color: var(--accent);
-}
-.m-summary-files .md-file {
-  text-decoration: none;
-}
-.m-summary-files code {
-  display: inline-block;
-  max-width: 100%;
-  overflow: hidden;
-  padding: 3px 7px;
-  border-radius: 6px;
-  background: var(--panel-2);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 /* Code blocks: the language and a copy button above. */
 .md-code-block {
@@ -1724,51 +1983,55 @@ button.m-update {
   max-width: min(85%, 700px);
   margin-right: max(0px, calc((100% - 820px) / 2));
 }
-.desk-chat .m-tool-head {
-  min-height: 32px;
+.desk-chat .m-step-head {
+  min-height: 30px;
 }
 .desk-chat .m-tool-detail,
 .desk-chat .m-tool-result {
   user-select: text;
   -webkit-user-select: text;
 }
+.desk-chat .m-controls,
+.m-session:has(.m-chat) .m-controls {
+  border-top: none;
+  background: none;
+}
 .desk-chat .m-controls {
-  padding: 10px 20px 8px;
+  padding: 4px 20px 14px;
 }
 .desk-chat .m-choices {
   max-height: 45vh;
 }
 .desk-chat .m-choices button {
-  padding: 7px 10px;
+  min-height: 36px;
+  padding: 6px 10px;
 }
 .desk-chat .m-choices button.selected {
   border-color: var(--accent);
 }
+.desk-chat .m-choices.permission button.selected {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
 .desk-chat .m-input textarea {
-  height: 38px;
   max-height: 35vh;
-  padding: 8px 12px;
   font-size: 14px;
 }
-.desk-chat .m-input button {
-  height: 38px;
+.desk-chat .m-tools button {
+  height: 34px;
 }
-.desk-hint {
-  display: flex;
-  align-items: center;
+.desk-chat .m-tools .m-plus,
+.desk-chat .m-tools .m-send {
+  width: 34px;
+}
+.desk-chat .m-commands button {
+  flex-direction: row;
+  align-items: baseline;
   gap: 12px;
-  min-height: 24px;
-  margin-top: 4px;
-  color: var(--muted);
-  font-size: 11px;
+  padding: 5px 10px;
+  font-size: 13px;
 }
-.desk-hint button {
-  padding: 2px 6px;
-  border: none;
-  background: none;
-  color: var(--accent);
-  font-size: 11px;
-}
-.desk-hint span {
-  margin-left: auto;
+.desk-chat .m-command-about {
+  flex: 1;
+  min-width: 0;
 }

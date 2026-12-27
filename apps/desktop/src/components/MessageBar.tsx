@@ -1,16 +1,20 @@
-// Where a message to a session is written: the choices of the prompt it waits on, the
-// keys a phone lacks, pictures, the text. Under the phone's session, and under the
+// Where a message to a session is written: what claude asks and its choices, the
+// keys a phone lacks, pictures, the text, claude's mode, how full its context is. Under the phone's session, and under the
 // conversation view on a computer (`desk`), where the keyboard also answers prompts.
 
 import type { Terminal } from "@xterm/xterm";
-import { Check, ImagePlus, Keyboard, LoaderCircle, SendHorizontal, X } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { request, sendInput, uploadPicture } from "../daemon";
+import { ArrowUp, Check, ImagePlus, LoaderCircle, Plus, Square, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { openContextMenu } from "../actions";
+import { argument, stepText, tokens, type Tool } from "../chatRows";
+import { agentCommands, request, sendInput, uploadPicture } from "../daemon";
 import type { Prompt, PromptChoice } from "../prompts";
-import { AGENT_LABEL, type SessionId, type SessionInfo } from "../protocol";
+import { AGENT_LABEL, type ChatContext, type SessionId, type SessionInfo } from "../protocol";
+import { commandTyped, matching, opensInTerminal, type SlashCommand } from "../slashCommands";
 import { useApp } from "../store";
 import { messageBars, terminals } from "../terminals";
 import { asPaste, pictureReference, preparePicture } from "../web/pictures";
+import { ToolDetail, type ChatState } from "./MobileChat";
 import { promptOn } from "./MobileTerminal";
 import "./Mobile.css";
 
@@ -107,12 +111,74 @@ interface Props {
   chat: boolean;
   /** The prompt on the session's screen, while it waits. */
   prompt: Prompt | null;
-  /** On a computer: its keyboard has every key, and `mode` is claude's (plan, auto…). */
+  /** On a computer: its keyboard has every key. */
   desk?: boolean;
+  /** Claude's (`plan mode on`…). */
   mode?: string | null;
+  /** What the conversation says, when it is shown. */
+  state?: ChatState;
+  /** Shows the session's terminal, where some commands open. */
+  onTerminal?: () => void;
 }
 
-export function MessageBar({ info, chat, prompt, desk = false, mode = null }: Props) {
+/** What claude asks permission for, said as a question's title. */
+function permissionTitle(tool: Tool): string {
+  switch (tool.name) {
+    case "Bash":
+      return "Claude wants to run a command";
+    case "Edit":
+    case "MultiEdit":
+    case "Write":
+    case "NotebookEdit":
+      return `Claude wants to change ${argument(tool) || "a file"}`;
+    case "Read":
+      return `Claude wants to read ${argument(tool) || "a file"}`;
+    case "WebFetch":
+      return "Claude wants to read a page";
+    case "WebSearch":
+      return "Claude wants to search the web";
+    case "ExitPlanMode":
+      return "Claude has a plan";
+    default:
+      return "Claude wants to use a tool";
+  }
+}
+
+/** How full the context is: a part of it when claude's limit is known, else its size. */
+function ContextUse({ context }: { context: ChatContext }) {
+  const { tokens: used, full_at: full } = context;
+  if (used === 0) return null;
+  const part = full ? Math.min(100, Math.round((used / full) * 100)) : null;
+  const about = full
+    ? `Context: ${tokens(used)} tokens. Claude compacted at about ${tokens(full)} the last time it was full.`
+    : `Context: ${tokens(used)} tokens`;
+  return (
+    <button
+      type="button"
+      className={`m-context${part !== null && part >= 80 ? " high" : ""}`}
+      title={about}
+      aria-label={about}
+      onPointerDown={(e) => e.preventDefault()}
+      onClick={() => useApp.setState({ toast: about })}
+    >
+      {part !== null && (
+        <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true">
+          <circle cx="10" cy="10" r="7.5" pathLength="100" />
+          <circle cx="10" cy="10" r="7.5" pathLength="100" strokeDasharray={`${part} 100`} transform="rotate(-90 10 10)" />
+        </svg>
+      )}
+      {part !== null ? `${part}%` : tokens(used)}
+    </button>
+  );
+}
+
+/** `plan mode on` as `Plan mode`. */
+const modeName = (mode: string) => {
+  const name = mode.replace(/ on$/i, "");
+  return name.charAt(0).toUpperCase() + name.slice(1);
+};
+
+export function MessageBar({ info, chat, prompt, desk = false, mode = null, state, onTerminal }: Props) {
   const id = info.id;
   // Kept with the session: a prompt written for it is still there after a look elsewhere.
   const text = useApp((s) => s.drafts[id] ?? "");
@@ -140,6 +206,33 @@ export function MessageBar({ info, chat, prompt, desk = false, mode = null }: Pr
   useEffect(() => () => picturesRef.current.forEach((p) => URL.revokeObjectURL(p.url)), []);
 
   const own = prompt?.choices.find((c) => c.own);
+  // A permission: the tool it is for, unless an agent of claude's asks (the conversation doesn't say what).
+  const permission = prompt && !prompt.question;
+  const pending = state?.pending;
+  const wanted = permission && pending && pending.name !== "Agent" && pending.name !== "Task" ? pending : null;
+
+  // Typing `/`: the commands there are.
+  const typed = info.agent === "claude" && !prompt ? commandTyped(text) : null;
+  const [more, setMore] = useState<SlashCommand[] | null>(null);
+  const [picked, setPicked] = useState(0);
+  const [closedAt, setClosedAt] = useState<string | null>(null);
+  const typing = typed !== null;
+  useEffect(() => {
+    if (!typing) return setClosedAt(null);
+    let gone = false;
+    agentCommands(id).then((c) => !gone && setMore(c), () => {});
+    return () => void (gone = true);
+  }, [id, typing]);
+  useEffect(() => setPicked(0), [typed]);
+  const commands = typed !== null && closedAt === null ? matching(typed, more ?? []) : [];
+  const menu = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    menu.current?.querySelector(".selected")?.scrollIntoView({ block: "nearest" });
+  }, [picked, typed]);
+  const take = (c: SlashCommand) => {
+    setText(`/${c.name} `);
+    input.current?.focus();
+  };
 
   const choose = (c: PromptChoice) => {
     // An answer of one's own is written in the message bar; sending it picks this choice.
@@ -188,6 +281,15 @@ export function MessageBar({ info, chat, prompt, desk = false, mode = null }: Pr
 
   const submit = async () => {
     if (uploading || sending) return;
+    if (prompt && !own && text.trim()) {
+      // Enter would take the choice the cursor is on, whatever was written.
+      const choice = prompt.choices.find((c) => c.key === text.trim());
+      if (choice) {
+        setText("");
+        return choose(choice);
+      }
+      if (prompt.question) return toast("Pick one of the choices first");
+    }
     const ready = pictures.filter((p) => p.status === "ready" && p.path);
     const message = text;
     // Each picture as a paste of its path (claude shows it as [Image #1]).
@@ -196,6 +298,17 @@ export function MessageBar({ info, chat, prompt, desk = false, mode = null }: Pr
     setText("");
     setSending(true);
     try {
+      if (message.trim() && prompt && !own) {
+        // Something else instead: refused first, then told.
+        await sendInput(id, "\x1b");
+        const asks = () => {
+          const t = terminals.get(id);
+          return t !== undefined && promptOn(t) !== null;
+        };
+        for (let ms = 0; ms < 4000 && asks(); ms += 100) await wait(100);
+        if (asks()) throw new Error("Claude still waits for one of the choices");
+        await wait(300);
+      }
       const typed = ready.length > 0 && message && !message.endsWith(" ") ? `${message} ` : message;
       if (message && own && !own.selected) {
         // Answering in one's own words: on that choice first, else a digit would pick another.
@@ -213,6 +326,7 @@ export function MessageBar({ info, chat, prompt, desk = false, mode = null }: Pr
         pictures.forEach((p) => URL.revokeObjectURL(p.url));
         setPictures([]);
       }
+      if (chat && info.agent === "claude" && opensInTerminal(message)) onTerminal?.();
     } catch (e) {
       setText(message);
       toast(String(e).replace(/^Error: /, ""));
@@ -237,6 +351,35 @@ export function MessageBar({ info, chat, prompt, desk = false, mode = null }: Pr
     };
   }, [id, desk]);
 
+  /** Keys that move in the list of commands: true when `e` was one. */
+  const menuKey = (e: KeyboardEvent): boolean => {
+    if (commands.length === 0 || e.nativeEvent.isComposing || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return false;
+    const at = Math.min(picked, commands.length - 1);
+    if (e.key === "ArrowDown") setPicked((at + 1) % commands.length);
+    else if (e.key === "ArrowUp") setPicked((at + commands.length - 1) % commands.length);
+    else if (e.key === "Escape") setClosedAt(text);
+    else if (e.key === "Tab") take(commands[at]);
+    // Written in full: Enter sends it.
+    else if (e.key === "Enter" && commands[at].name !== typed) take(commands[at]);
+    else return false;
+    return true;
+  };
+
+  const showKeys = (on: boolean) => {
+    localStorage.setItem(CHAT_KEYS_KEY, on ? "1" : "0");
+    setChatKeys(on);
+  };
+  const plus = (e: MouseEvent) =>
+    openContextMenu(e, [
+      { label: "Add a picture", run: () => picker.current?.click() },
+      ...(info.agent === "claude" && !text
+        ? [{ label: "Commands", hint: "/", run: () => (setText("/"), window.setTimeout(() => input.current?.focus(), 0)) }]
+        : []),
+      ...(chat && !desk ? [{ label: chatKeys ? "Hide the keys" : "Show the keys", hint: "Esc, Tab, arrows…", run: () => showKeys(!chatKeys) }] : []),
+    ]);
+  // While claude works with nothing written: the button stops it.
+  const stops = info.status === "working" && !state?.stopped && info.agent === "claude" && !text.trim() && pictures.length === 0;
+
   /** Keys that go to claude rather than to the text: true when `e` was one. */
   const deskKey = (e: KeyboardEvent): boolean => {
     if (e.nativeEvent.isComposing || e.ctrlKey || e.altKey || e.metaKey) return false;
@@ -258,8 +401,15 @@ export function MessageBar({ info, chat, prompt, desk = false, mode = null }: Pr
     <div className="m-controls">
       {waiting && chat && info.detail && !prompt && <div className="m-waiting">{info.detail}</div>}
       {prompt && (
-        <div className="m-choices" onMouseDown={desk ? (e) => e.preventDefault() : undefined /* the text keeps the keyboard */}>
+        <div className={`m-choices${permission ? " permission" : ""}`} onMouseDown={desk ? (e) => e.preventDefault() : undefined /* the text keeps the keyboard */}>
           {prompt.question && <p className="m-question">{prompt.question}</p>}
+          {permission && chat && (
+            <div className="m-wanted">
+              <p className="m-question">{wanted ? permissionTitle(wanted) : (info.detail ?? "Claude asks")}</p>
+              {wanted && (wanted.title || !wanted.detail) && <p className="m-wanted-about">{stepText(wanted)}</p>}
+              {wanted && <ToolDetail tool={wanted} />}
+            </div>
+          )}
           {prompt.choices.map((c) => (
             <button
               key={c.key}
@@ -311,6 +461,24 @@ export function MessageBar({ info, chat, prompt, desk = false, mode = null }: Pr
           ))}
         </div>
       )}
+      {commands.length > 0 && (
+        <div className="m-commands" ref={menu} role="listbox" aria-label="Commands">
+          {commands.map((c, i) => (
+            <button
+              key={c.name}
+              type="button"
+              role="option"
+              aria-selected={i === picked}
+              className={i === picked ? "selected" : undefined}
+              onPointerDown={(e) => e.preventDefault()}
+              onClick={() => take(c)}
+            >
+              <span className="strong">/{c.name}</span>
+              {c.description && <span className="m-command-about">{c.description}</span>}
+            </button>
+          ))}
+        </div>
+      )}
       <form
         className="m-input"
         onSubmit={(e) => {
@@ -318,31 +486,6 @@ export function MessageBar({ info, chat, prompt, desk = false, mode = null }: Pr
           void submit();
         }}
       >
-        <button
-          type="button"
-          className="m-attach"
-          aria-label="Add a picture"
-          title="Add a picture"
-          onPointerDown={(e) => e.preventDefault()}
-          onClick={() => picker.current?.click()}
-        >
-          <ImagePlus size={19} />
-        </button>
-        {chat && !desk && (
-          <button
-            type="button"
-            className={`m-attach${chatKeys ? " on" : ""}`}
-            aria-label={chatKeys ? "Hide the keys" : "Show the keys (Esc, Tab, arrows…)"}
-            aria-pressed={chatKeys}
-            onPointerDown={(e) => e.preventDefault()}
-            onClick={() => {
-              localStorage.setItem(CHAT_KEYS_KEY, chatKeys ? "0" : "1");
-              setChatKeys(!chatKeys);
-            }}
-          >
-            <Keyboard size={19} />
-          </button>
-        )}
         <input
           ref={picker}
           type="file"
@@ -359,6 +502,7 @@ export function MessageBar({ info, chat, prompt, desk = false, mode = null }: Pr
           rows={1}
           value={text}
           onKeyDown={(e) => {
+            if (menuKey(e)) return e.preventDefault();
             if (desk && deskKey(e)) return e.preventDefault();
             if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
             e.preventDefault();
@@ -373,33 +517,62 @@ export function MessageBar({ info, chat, prompt, desk = false, mode = null }: Pr
             }
           }}
           aria-label="Message"
-            placeholder={own ? "Your own answer" : info.agent === "custom" ? "Command" : `Message ${AGENT_LABEL[info.agent]}`}
+          placeholder={
+            own
+              ? "Your own answer"
+              : permission
+                ? "Tell Claude what to do instead"
+                : info.agent === "custom"
+                  ? "Command"
+                  : `Message ${AGENT_LABEL[info.agent]}${desk ? ", or type / for commands" : ""}`
+          }
           enterKeyHint="send"
           autoCapitalize="off"
           autoComplete="off"
           spellCheck={false}
         />
-        <button
-          className="primary"
-          type="submit"
-          aria-label="Send"
-          disabled={uploading || sending}
-          title={uploading ? "Sending the pictures…" : undefined}
-          onPointerDown={(e) => e.preventDefault()}
-        >
-          <SendHorizontal size={18} />
-        </button>
-      </form>
-      {desk && (
-        <div className="desk-hint">
+        <div className="m-tools">
+          <button type="button" className="m-plus" aria-label="Add" title="Add" onPointerDown={(e) => e.preventDefault()} onClick={info.agent === "claude" ? plus : () => picker.current?.click()}>
+            {info.agent === "claude" ? <Plus size={19} /> : <ImagePlus size={19} />}
+          </button>
           {mode && (
-            <button type="button" title="Shift+Tab: next mode" onClick={() => send(id, "\x1b[Z")}>
-              {mode}
+            <button
+              type="button"
+              className="m-mode"
+              title={desk ? "Next mode (Shift+Tab)" : "Next mode"}
+              onPointerDown={(e) => e.preventDefault()}
+              onClick={() => send(id, "\x1b[Z")}
+            >
+              {modeName(mode)}
             </button>
           )}
-          <span>Enter sends · Shift+Enter new line · Esc {waiting || prompt ? "cancels" : "interrupts"}</span>
+          <span className="m-tools-gap" />
+          {chat && state?.context && <ContextUse context={state.context} />}
+          {stops ? (
+            <button
+              type="button"
+              className="m-send stop"
+              aria-label="Interrupt Claude"
+              title={desk ? "Interrupt Claude (Esc)" : "Interrupt Claude"}
+              onPointerDown={(e) => e.preventDefault()}
+              onClick={() => send(id, "\x1b")}
+            >
+              <Square size={14} fill="currentColor" />
+            </button>
+          ) : (
+            <button
+              className="primary m-send"
+              type="submit"
+              aria-label="Send"
+              disabled={uploading || sending}
+              title={uploading ? "Sending the pictures…" : desk ? "Send (Enter; Shift+Enter: new line)" : undefined}
+              onPointerDown={(e) => e.preventDefault()}
+            >
+              <ArrowUp size={19} />
+            </button>
+          )}
         </div>
-      )}
+      </form>
     </div>
   );
 }

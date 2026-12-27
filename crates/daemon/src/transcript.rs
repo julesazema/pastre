@@ -6,7 +6,7 @@
 //! only the end, and later reads continue from a byte offset.
 
 use crate::Config;
-use pastre_protocol::{activity::{summarize_tool, without_paste_tags}, ChatBody, ChatItem, ChatQuestion};
+use pastre_protocol::{activity::{one_line, summarize_tool, without_paste_tags}, ChatBody, ChatChange, ChatContext, ChatItem, ChatQuestion};
 use anyhow::Result;
 use serde_json::Value;
 use std::{
@@ -37,6 +37,17 @@ pub struct Chunk {
     pub next: u64,
     pub reset: bool,
     pub earlier: bool,
+    /// Where the first line read starts.
+    pub start: u64,
+    pub context: Option<ChatContext>,
+}
+
+/// The entries of a range of the file, and its whole lines (from the range's start).
+struct Part {
+    items: Vec<ChatItem>,
+    first: u64,
+    end: u64,
+    context: Option<ChatContext>,
 }
 
 /// Characters kept of the last answer, for a session's preview.
@@ -102,34 +113,55 @@ pub fn read(path: &Path, from: Option<u64>, cwd: Option<&str>) -> Result<Chunk> 
         let left = size - off;
         let mut step = STEP;
         loop {
-            let (items, end) = read_range(&mut file, off, left.min(step), false, cwd)?;
+            let Part { items, end, context, .. } = read_range(&mut file, off, left.min(step), false, cwd)?;
             // A line longer than that (pictures pasted in a message): more of it at once.
             if end > 0 || step >= left {
-                return Ok(Chunk { items, next: off + end, reset: false, earlier: false });
+                return Ok(Chunk { items, next: off + end, reset: false, earlier: false, start: off, context });
             }
             if step >= LINE_MAX {
                 // Left out: the next read starts inside it, and what is left of it isn't JSON.
-                return Ok(Chunk { items, next: off + step, reset: false, earlier: false });
+                return Ok(Chunk { items, next: off + step, reset: false, earlier: false, start: off, context });
             }
             step *= 2;
         }
     }
-    // From the end, further back until there is enough to show.
+    Ok(Chunk { reset: true, ..read_back(&mut file, size, cwd)? })
+}
+
+/// The part of `path` that ends at `before`, where an earlier read started.
+pub fn read_before(path: &Path, before: u64, cwd: Option<&str>) -> Result<Chunk> {
+    let mut file = File::open(path)?;
+    let end = before.min(file.metadata()?.len());
+    // What it says of the context is out of date.
+    Ok(Chunk { context: None, ..read_back(&mut file, end, cwd)? })
+}
+
+/// What ends at `end`, further back until there is enough to show.
+fn read_back(file: &mut File, end: u64, cwd: Option<&str>) -> Result<Chunk> {
     let mut tail = TAIL;
     loop {
-        let start = size.saturating_sub(tail);
-        let (items, end) = read_range(&mut file, start, size - start, start > 0, cwd)?;
-        let visible = items.iter().filter(|i| !matches!(i.body, ChatBody::ToolResult { .. })).count();
+        let start = end.saturating_sub(tail);
+        let part = read_range(file, start, end - start, start > 0, cwd)?;
+        let visible = part.items.iter().filter(|i| !matches!(i.body, ChatBody::ToolResult { .. })).count();
         if visible >= ENOUGH || start == 0 || tail >= TAIL_MAX {
-            return Ok(Chunk { items, next: start + end, reset: true, earlier: start > 0 });
+            // Nothing but a part of one huge line: the next read goes on above it.
+            let first = if part.first >= end - start { 0 } else { part.first };
+            return Ok(Chunk {
+                items: part.items,
+                next: start + part.end,
+                reset: false,
+                earlier: start > 0,
+                start: start + first,
+                context: part.context,
+            });
         }
         tail *= 2;
     }
 }
 
 /// The entries of the whole lines in `len` bytes from `start` (`partial`: skip the
-/// first, cut line). Returns where the last whole line ends, from `start`.
-fn read_range(file: &mut File, start: u64, len: u64, partial: bool, cwd: Option<&str>) -> Result<(Vec<ChatItem>, u64)> {
+/// first, cut line).
+fn read_range(file: &mut File, start: u64, len: u64, partial: bool, cwd: Option<&str>) -> Result<Part> {
     let mut buf = Vec::with_capacity(len as usize);
     file.seek(SeekFrom::Start(start))?;
     file.by_ref().take(len).read_to_end(&mut buf)?;
@@ -137,14 +169,56 @@ fn read_range(file: &mut File, start: u64, len: u64, partial: bool, cwd: Option<
     // Only whole lines: the last one may still be being written.
     let end = buf.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1).max(skip);
     let mut items = Vec::new();
+    let mut context = None;
     for line in buf[skip..end].split(|b| *b == b'\n') {
         if shown(line) {
             if let Ok(v) = serde_json::from_slice::<Value>(line) {
+                follow_context(&mut context, &v);
                 items.extend(entry(&v, cwd));
             }
         }
     }
-    Ok((items, end as u64))
+    Ok(Part { items, first: skip as u64, end: end as u64, context })
+}
+
+/// Follows how full the conversation is, line after line.
+fn follow_context(context: &mut Option<ChatContext>, v: &Value) {
+    if v.get("isSidechain").and_then(Value::as_bool) == Some(true) {
+        return;
+    }
+    let text = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or("");
+    match (text("type"), text("subtype")) {
+        ("assistant", _) => {
+            let model = v.pointer("/message/model").and_then(Value::as_str).unwrap_or("");
+            let Some(usage) = v.pointer("/message/usage") else { return };
+            let count = |k: &str| usage.get(k).and_then(Value::as_u64).unwrap_or(0);
+            let tokens = count("input_tokens")
+                + count("cache_read_input_tokens")
+                + count("cache_creation_input_tokens")
+                + count("output_tokens");
+            // Claude's own notices ("API error…") count nothing.
+            if tokens > 0 && model != "<synthetic>" {
+                let full_at = context.as_ref().and_then(|c| c.full_at);
+                *context = Some(ChatContext { model: model.into(), tokens, full_at });
+            }
+        }
+        ("system", "compact_boundary") => {
+            let get = |k: &str| v.pointer(&format!("/compactMetadata/{k}"));
+            let count = |k: &str| get(k).and_then(Value::as_u64);
+            let c = context.get_or_insert(ChatContext { model: String::new(), tokens: 0, full_at: None });
+            if get("trigger").and_then(Value::as_str) == Some("auto") {
+                c.full_at = count("preTokens").or(c.full_at);
+            }
+            c.tokens = count("postTokens").unwrap_or(0);
+        }
+        // Compacted before it was full, to save on the cache.
+        ("system", "informational") if text("tag") == "compacted_while_away" => {
+            if let Some(c) = context {
+                c.full_at = None;
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Whether a line may hold something to show, judged without parsing it: claude
@@ -155,7 +229,7 @@ fn shown(line: &[u8]) -> bool {
         return !line.is_empty();
     }
     let rest = &line[TYPE.len()..];
-    [&b"user\""[..], b"assistant\"", b"system\""].iter().any(|t| rest.starts_with(t))
+    [&b"user\""[..], b"assistant\"", b"system\"", b"queue-operation\""].iter().any(|t| rest.starts_with(t))
 }
 
 fn cut(text: &str, max: usize) -> String {
@@ -249,6 +323,7 @@ fn tool_detail(name: &str, input: &Value) -> (Option<String>, bool) {
         }
         _ => {
             let text = get("prompt")
+                .or(get("plan"))
                 .or(get("description"))
                 .map(str::to_owned)
                 .unwrap_or_else(|| serde_json::to_string_pretty(input).unwrap_or_default());
@@ -269,6 +344,44 @@ fn questions(name: &str, input: &Value) -> Vec<ChatQuestion> {
 fn answers(line: &Value) -> BTreeMap<String, String> {
     let answers = line.pointer("/toolUseResult/answers").and_then(Value::as_object);
     answers.into_iter().flatten().filter_map(|(q, a)| Some((q.clone(), a.as_str()?.to_string()))).collect()
+}
+
+/// The files a tool call changed, from its result's line: claude's edits, and the
+/// ones it saw a command make.
+fn changes(line: &Value, cwd: Option<&str>) -> Vec<ChatChange> {
+    let Some(result) = line.get("toolUseResult") else { return Vec::new() };
+    let change = |path: &str, hunks: Option<&Value>| {
+        let mut change = ChatChange { path: within(path, cwd), added: 0, removed: 0 };
+        let hunks = hunks.and_then(Value::as_array).into_iter().flatten();
+        for line in hunks.filter_map(|h| h.get("lines").and_then(Value::as_array)).flatten().filter_map(Value::as_str) {
+            match line.as_bytes().first() {
+                Some(b'+') => change.added += 1,
+                Some(b'-') => change.removed += 1,
+                _ => {}
+            }
+        }
+        change
+    };
+    if let Some(files) = result.pointer("/bashEditDiff/files").and_then(Value::as_array) {
+        return files
+            .iter()
+            .filter_map(|f| Some(change(f.get("filePath")?.as_str()?, f.get("hunks"))))
+            .collect();
+    }
+    let (Some(path), Some(patch)) = (result.get("filePath").and_then(Value::as_str), result.get("structuredPatch")) else {
+        return Vec::new();
+    };
+    let mut change = change(path, Some(patch));
+    if result.get("type").and_then(Value::as_str) == Some("create") && change.added == 0 {
+        change.added = result.get("content").and_then(Value::as_str).unwrap_or("").lines().count() as u32;
+    }
+    vec![change]
+}
+
+/// `path` from `cwd` when it is inside it.
+fn within(path: &str, cwd: Option<&str>) -> String {
+    let inside = cwd.and_then(|c| path.strip_prefix(c)).and_then(|r| r.strip_prefix('/'));
+    inside.filter(|r| !r.is_empty()).unwrap_or(path).to_string()
 }
 
 /// The user's own words, or None for wrappers claude adds (reminders, command output).
@@ -296,6 +409,22 @@ fn typed_text(text: &str) -> Option<String> {
     Some(t.to_string())
 }
 
+/// What the user wrote in a content (a string, or parts), and how many pictures came with it.
+fn user_text(content: &Value) -> (Vec<String>, u32) {
+    match content {
+        Value::String(s) => (vec![s.clone()], 0),
+        Value::Array(parts) => {
+            let kind = |p: &Value| p.get("type").and_then(Value::as_str).unwrap_or("").to_string();
+            let texts = parts.iter().filter(|p| kind(p) == "text");
+            (
+                texts.map(|p| p.get("text").and_then(Value::as_str).unwrap_or("").to_string()).collect(),
+                parts.iter().filter(|p| kind(p) == "image").count() as u32,
+            )
+        }
+        _ => (Vec::new(), 0),
+    }
+}
+
 const INTERRUPTED: &str = "[Request interrupted by user";
 
 /// The chat items of one transcript line.
@@ -305,8 +434,9 @@ fn entry(v: &Value, cwd: Option<&str>) -> Vec<ChatItem> {
         return out;
     }
     let kind = v.get("type").and_then(Value::as_str).unwrap_or("");
-    let uuid = v.get("uuid").and_then(Value::as_str).unwrap_or("");
     let at = v.get("timestamp").and_then(Value::as_str).map(str::to_owned);
+    // Lines about the queue have no id.
+    let uuid = v.get("uuid").and_then(Value::as_str).or(at.as_deref()).unwrap_or("").to_string();
     let mut push = |i: usize, body: ChatBody| out.push(ChatItem { id: format!("{uuid}:{i}"), at: at.clone(), body });
 
     match kind {
@@ -317,30 +447,21 @@ fn entry(v: &Value, cwd: Option<&str>) -> Vec<ChatItem> {
                 return out;
             }
             let Some(content) = v.get("message").and_then(|m| m.get("content")) else { return out };
-            let mut texts = Vec::new();
-            let mut images = 0;
-            match content {
-                Value::String(s) => texts.push(s.clone()),
-                Value::Array(parts) => {
-                    for (i, p) in parts.iter().enumerate() {
-                        match p.get("type").and_then(Value::as_str) {
-                            Some("text") => texts.push(p.get("text").and_then(Value::as_str).unwrap_or("").to_string()),
-                            Some("image") => images += 1,
-                            Some("tool_result") => push(
-                                i,
-                                ChatBody::ToolResult {
-                                    tool_id: p.get("tool_use_id").and_then(Value::as_str).unwrap_or("").into(),
-                                    text: cut(content_text(p.get("content").unwrap_or(&Value::Null)).trim(), RESULT_MAX),
-                                    error: p.get("is_error").and_then(Value::as_bool) == Some(true),
-                                    answers: answers(v),
-                                },
-                            ),
-                            _ => {}
-                        }
-                    }
+            for (i, p) in content.as_array().into_iter().flatten().enumerate() {
+                if p.get("type").and_then(Value::as_str) == Some("tool_result") {
+                    push(
+                        i,
+                        ChatBody::ToolResult {
+                            tool_id: p.get("tool_use_id").and_then(Value::as_str).unwrap_or("").into(),
+                            text: cut(content_text(p.get("content").unwrap_or(&Value::Null)).trim(), RESULT_MAX),
+                            error: p.get("is_error").and_then(Value::as_bool) == Some(true),
+                            answers: answers(v),
+                            changes: changes(v, cwd),
+                        },
+                    );
                 }
-                _ => {}
             }
+            let (texts, images) = user_text(content);
             let joined = texts.join("\n");
             if joined.trim_start().starts_with(INTERRUPTED) {
                 push(1000, ChatBody::Notice { text: "Interrupted".into() });
@@ -375,12 +496,38 @@ fn entry(v: &Value, cwd: Option<&str>) -> Vec<ChatItem> {
                                 summary: summarize_tool(name, input, cwd),
                                 detail,
                                 diff,
+                                title: (name == "Bash")
+                                    .then(|| input.get("description").and_then(Value::as_str))
+                                    .flatten()
+                                    .map(|d| one_line(d, 120)),
                                 questions: questions(name, input),
                             },
                         );
                     }
                     _ => {}
                 }
+            }
+        }
+        // A message written while claude worked, as it reads it.
+        "attachment" => {
+            let Some(queued) = v.get("attachment") else { return out };
+            let is = |k: &str, value: &str| queued.get(k).and_then(Value::as_str) == Some(value);
+            if !is("type", "queued_command") || !is("commandMode", "prompt") {
+                return out;
+            }
+            let (texts, images) = user_text(queued.get("prompt").unwrap_or(&Value::Null));
+            let typed: Vec<String> = texts.iter().filter_map(|t| typed_text(t)).collect();
+            if !typed.is_empty() || images > 0 {
+                push(1000, ChatBody::User { text: typed.join("\n"), images });
+            }
+        }
+        "queue-operation" => {
+            let text = v.get("content").and_then(Value::as_str).and_then(typed_text);
+            match (v.get("operation").and_then(Value::as_str), text) {
+                (Some("enqueue"), Some(text)) => push(0, ChatBody::Queued { text }),
+                (Some("remove"), Some(text)) => push(1, ChatBody::Unqueued { text: Some(text) }),
+                (Some("popAll"), _) => push(2, ChatBody::Unqueued { text: None }),
+                _ => {}
             }
         }
         "system" if v.get("subtype").and_then(Value::as_str) == Some("compact_boundary") => {
@@ -432,7 +579,7 @@ mod tests {
                 json!({"type": "assistant", "uuid": "a1", "message": {"content": [
                     {"type": "thinking", "thinking": "hmm"},
                     {"type": "text", "text": "Let me look."},
-                    {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "npm test"}},
+                    {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "npm test", "description": "Run the tests"}},
                     {"type": "tool_use", "id": "t2", "name": "Edit", "input": {"file_path": "/w/src/a.ts", "old_string": "grey", "new_string": "blue"}}
                 ]}}),
                 json!({"type": "user", "uuid": "r1", "message": {"content": [
@@ -459,6 +606,7 @@ mod tests {
                     summary: "Bash: npm test".into(),
                     detail: Some("npm test".into()),
                     diff: false,
+                    title: Some("Run the tests".into()),
                     questions: vec![]
                 },
                 &ChatBody::Tool {
@@ -467,15 +615,101 @@ mod tests {
                     summary: "Edit: src/a.ts".into(),
                     detail: Some("- grey\n+ blue\n".into()),
                     diff: true,
+                    title: None,
                     questions: vec![]
                 },
-                &ChatBody::ToolResult { tool_id: "t1".into(), text: "13 passed".into(), error: false, answers: BTreeMap::new() },
-                &ChatBody::ToolResult { tool_id: "t2".into(), text: "No match".into(), error: true, answers: BTreeMap::new() },
+                &ChatBody::ToolResult { tool_id: "t1".into(), text: "13 passed".into(), error: false, answers: BTreeMap::new(), changes: vec![] },
+                &ChatBody::ToolResult { tool_id: "t2".into(), text: "No match".into(), error: true, answers: BTreeMap::new(), changes: vec![] },
                 &ChatBody::Notice { text: "Interrupted".into() },
             ]
         );
         assert_eq!(read.items[1].at.as_deref(), Some("2026-12-15T10:00:00Z"));
         assert_eq!(read.items[1].id, "u1:1000");
+    }
+
+    #[test]
+    fn messages_written_while_claude_works() {
+        let at = "2026-12-18T10:08:14.618Z";
+        let op = |op: &str, content: Value| json!({"type": "queue-operation", "operation": op, "timestamp": at, "content": content});
+        let bodies = |v: Value| entry(&v, None).into_iter().map(|i| i.body).collect::<Vec<_>>();
+        assert_eq!(bodies(op("enqueue", json!("and the README"))), [ChatBody::Queued { text: "and the README".into() }]);
+        assert_eq!(bodies(op("remove", json!("and the README"))), [ChatBody::Unqueued { text: Some("and the README".into()) }]);
+        assert_eq!(bodies(op("popAll", json!("x"))), [ChatBody::Unqueued { text: None }]);
+        assert!(bodies(op("enqueue", json!("<task-notification>\nx"))).is_empty());
+        assert!(shown(op("enqueue", json!("x")).to_string().replace("{\"content", "{\"x").as_bytes()));
+        assert!(shown(br#"{"type":"queue-operation","operation":"enqueue"}"#));
+        let read = |mode: &str, prompt: Value| {
+            json!({"type": "attachment", "uuid": "q", "attachment": {"type": "queued_command", "commandMode": mode, "prompt": prompt}})
+        };
+        assert_eq!(bodies(read("prompt", json!("and the README"))), [ChatBody::User { text: "and the README".into(), images: 0 }]);
+        let parts = json!([{"type": "text", "text": "look"}, {"type": "image"}]);
+        assert_eq!(bodies(read("prompt", parts)), [ChatBody::User { text: "look".into(), images: 1 }]);
+        assert!(bodies(read("task-notification", json!("done"))).is_empty());
+    }
+
+    #[test]
+    fn counts_the_lines_changed() {
+        let of = |result: Value| changes(&json!({"toolUseResult": result}), Some("/w"));
+        let hunks = json!([{"lines": [" a", "-b", "+c", "+d"]}, {"lines": ["+e"]}]);
+        let change = |path: &str, added, removed| ChatChange { path: path.into(), added, removed };
+        assert_eq!(of(json!({"filePath": "/w/src/a.ts", "structuredPatch": hunks})), [change("src/a.ts", 3, 1)]);
+        assert_eq!(
+            of(json!({"filePath": "/w/n.md", "type": "create", "content": "1\n2\n", "structuredPatch": []})),
+            [change("n.md", 2, 0)]
+        );
+        assert_eq!(
+            of(json!({"stdout": "", "bashEditDiff": {"files": [{"filePath": "/x/b.rs", "hunks": hunks}]}})),
+            [change("/x/b.rs", 3, 1)]
+        );
+        assert!(of(json!("refused")).is_empty());
+    }
+
+    #[test]
+    fn follows_how_full_the_conversation_is() {
+        let mut context = None;
+        let mut then = |v: Value| {
+            follow_context(&mut context, &v);
+            context.clone().map(|c| (c.tokens, c.full_at))
+        };
+        let answer = |tokens: u64| {
+            json!({"type": "assistant", "message": {"model": "claude-opus-5-6", "usage":
+                {"input_tokens": 1, "cache_read_input_tokens": tokens, "output_tokens": 9}}})
+        };
+        let compacted = |trigger: &str| {
+            json!({"type": "system", "subtype": "compact_boundary",
+                "compactMetadata": {"trigger": trigger, "preTokens": 367_000, "postTokens": 45_000}})
+        };
+        assert_eq!(then(answer(100)), Some((110, None)));
+        let mut aside = answer(5);
+        aside["isSidechain"] = json!(true);
+        assert_eq!(then(aside), Some((110, None)));
+        assert_eq!(then(compacted("manual")), Some((45_000, None)));
+        assert_eq!(then(compacted("auto")), Some((45_000, Some(367_000))));
+        assert_eq!(then(answer(50_000)), Some((50_010, Some(367_000))));
+        // While away: not because it was full.
+        then(compacted("auto"));
+        assert_eq!(then(json!({"type": "system", "subtype": "informational", "tag": "compacted_while_away"})), Some((45_000, None)));
+    }
+
+    #[test]
+    fn reads_the_earlier_parts_up_to_the_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("c.jsonl");
+        let lines: Vec<Value> = (0..9000)
+            .map(|i| json!({"type": "user", "uuid": format!("{i}"), "message": {"content": format!("{i} {}", "x".repeat(400))}}))
+            .collect();
+        write(&path, &lines);
+        let mut chunk = read(&path, None, None).unwrap();
+        let mut ids: Vec<String> = chunk.items.iter().map(|i| i.id.clone()).collect();
+        let mut reads = 0;
+        while chunk.earlier {
+            chunk = read_before(&path, chunk.start, None).unwrap();
+            ids.splice(0..0, chunk.items.iter().map(|i| i.id.clone()));
+            reads += 1;
+        }
+        assert!(reads > 1);
+        assert_eq!(ids, (0..9000).map(|i| format!("{i}:1000")).collect::<Vec<_>>());
+        assert_eq!(chunk.start, 0);
     }
 
     #[test]

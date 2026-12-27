@@ -29,7 +29,7 @@ import { copyText } from "../clipboard";
 import { recentDirs, request } from "../daemon";
 import { baseName, tildePath, useNow } from "../format";
 import { phoneView, setLayout, type PhoneView } from "../platform";
-import { profileSpec, type ChatQuestion, type RecentDir, type SessionId, type SessionInfo } from "../protocol";
+import { profileSpec, type RecentDir, type SessionId, type SessionInfo } from "../protocol";
 import { withQuestion, type Prompt } from "../prompts";
 import { askedQuestion, byProject, needsYou, projectOf, stateLine, stateText, type ProjectGroup } from "../sessionText";
 import { useApp, type MenuItem } from "../store";
@@ -42,12 +42,12 @@ import { ContextMenu } from "./ContextMenu";
 import { Conversations } from "./Conversations";
 import { HistoryDialog } from "./HistoryDialog";
 import { addToDraft, MessageBar, send } from "./MessageBar";
-import { MobileChat } from "./MobileChat";
+import { MobileChat, NO_CHAT, type ChatState } from "./MobileChat";
 import { FileView, MobileFiles, resolveFile, useBackLayer } from "./MobileFiles";
 import { MobileGitHub } from "./MobileGitHub";
 import { isGitHub, needsAttention, pullState, sessionBranch, useProjectGitHub } from "../githubState";
 import { GitHubMark } from "./GitHubMark";
-import { MobileTerminal, READABLE_FONT, promptOn, terminalText } from "./MobileTerminal";
+import { MobileTerminal, READABLE_FONT, modeOn, promptOn, terminalText } from "./MobileTerminal";
 import { Settings } from "./Settings";
 import { StatusDot } from "./StatusDot";
 import "./Mobile.css";
@@ -539,7 +539,9 @@ function SessionScreen({ id }: { id: SessionId }) {
   const [fitWidth, setFitWidth] = useState(() => localStorage.getItem(FIT_KEY) !== "0");
   const [view, setView] = useState<PhoneView>(() => (info?.agent === "claude" ? phoneView() : "terminal"));
   const [screenPrompt, setPrompt] = useState<Prompt | null>(null);
-  const [asked, setAsked] = useState<ChatQuestion[]>([]);
+  const [mode, setMode] = useState<string | null>(null);
+  const [said, setSaid] = useState<ChatState>(NO_CHAT);
+  const { asked } = said;
   const [layer, setLayer] = useState<"files" | "text" | "github" | { file: string } | null>(null);
   const project = info ? projectOf(info) : "";
   const onGitHub = isGitHub(useProjectGitHub(project).repo?.web_url);
@@ -661,15 +663,28 @@ function SessionScreen({ id }: { id: SessionId }) {
         </div>
       )}
 
-      {chat && <MobileChat id={id} onAsked={setAsked} onOpenFile={(path) => setLayer({ file: resolveFile(info.cwd, path) })} />}
+      {chat && <MobileChat id={id} onState={setSaid} onOpenFile={(path) => setLayer({ file: resolveFile(info.cwd, path) })} />}
       <MobileTerminal
         id={id}
         fitWidth={fitWidth}
         hidden={chat}
-        onScreen={(t) => setPrompt(waiting ? promptOn(t) : null)}
+        onScreen={(t) => {
+          setPrompt(waiting ? promptOn(t) : null);
+          // A prompt hides it.
+          setMode((old) => modeOn(t) ?? (waiting ? old : null));
+        }}
       />
 
-      {!exited && <MessageBar info={info} chat={chat} prompt={prompt} />}
+      {!exited && (
+        <MessageBar
+          info={info}
+          chat={chat}
+          prompt={prompt}
+          mode={info.agent === "claude" ? mode : null}
+          state={chat ? said : undefined}
+          onTerminal={() => setView("terminal")}
+        />
+      )}
 
       {layer === "files" && (
         <MobileFiles

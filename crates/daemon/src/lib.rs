@@ -1,5 +1,6 @@
 //! pastred: owns agent sessions (PTYs) so they outlive any UI.
 
+pub mod agent_commands;
 pub mod agent_folders;
 pub mod agents;
 pub mod conn;
