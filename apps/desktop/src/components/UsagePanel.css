@@ -79,3 +79,28 @@
 .usage-loading {
   font-style: italic;
 }
+
+/* On a phone (UsageSheet): larger, each limit's reset under its bar. */
+.usage.full {
+  gap: 22px;
+  padding: 4px 4px 12px;
+  border-top: none;
+  font-size: 13px;
+}
+.usage.full .usage-agent {
+  gap: 10px;
+}
+.usage.full .usage-name {
+  font-size: 16px;
+}
+.usage.full .usage-limit {
+  grid-template-columns: 44px 1fr 42px;
+  gap: 4px 10px;
+}
+.usage.full .usage-bar {
+  height: 8px;
+}
+.usage.full .usage-reset {
+  grid-column: 2 / -1;
+  text-align: left;
+}

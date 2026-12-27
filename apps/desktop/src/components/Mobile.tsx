@@ -6,6 +6,7 @@ import {
   Download,
   ExternalLink,
   FolderOpen,
+  Gauge,
   Globe,
   History,
   LoaderCircle,
@@ -49,6 +50,7 @@ import { isGitHub, needsAttention, pullState, sessionBranch, useProjectGitHub } 
 import { GitHubMark } from "./GitHubMark";
 import { MobileTerminal, READABLE_FONT, modeOn, promptOn, terminalText } from "./MobileTerminal";
 import { Settings } from "./Settings";
+import { UsageSheet } from "./UsagePanel";
 import { StatusDot } from "./StatusDot";
 import "./Mobile.css";
 
@@ -67,6 +69,7 @@ export function MobileApp() {
   const [starting, setStarting] = useState<boolean | string>(false);
   // The project whose GitHub view is over the list: still there when a session opened from it closes.
   const [github, setGitHub] = useState<string | null>(null);
+  const [usage, setUsage] = useState(false);
 
   // Opens on the list, whatever the desktop layout last showed in this browser.
   useEffect(() => useApp.setState({ home: true }), []);
@@ -88,9 +91,10 @@ export function MobileApp() {
       {session ? (
         <SessionScreen key={session} id={session} />
       ) : (
-        <ListScreen onNew={(project) => setStarting(project ?? true)} onGitHub={setGitHub} />
+        <ListScreen onNew={(project) => setStarting(project ?? true)} onGitHub={setGitHub} onUsage={() => setUsage(true)} />
       )}
       {!session && github && <MobileGitHub project={github} onClose={() => setGitHub(null)} />}
+      {!session && usage && <UsageSheet onClose={() => setUsage(false)} />}
       {starting && (
         <NewSession folder={typeof starting === "string" ? starting : undefined} onClose={() => setStarting(false)} />
       )}
@@ -324,7 +328,13 @@ function GitHubButton({ group, onOpen }: { group: ProjectGroup; onOpen: () => vo
   );
 }
 
-function ListScreen({ onNew, onGitHub }: { onNew: (project?: string) => void; onGitHub: (project: string) => void }) {
+interface ListProps {
+  onNew: (project?: string) => void;
+  onGitHub: (project: string) => void;
+  onUsage: () => void;
+}
+
+function ListScreen({ onNew, onGitHub, onUsage }: ListProps) {
   const push = usePush();
   const sessions = useApp((s) => s.sessions);
   const tabs = useApp((s) => s.tabs);
@@ -378,6 +388,9 @@ function ListScreen({ onNew, onGitHub }: { onNew: (project?: string) => void; on
         <h1>Sessions</h1>
         <ConnectionDot />
         <span className="m-spacer" />
+        <button className="m-icon" aria-label="Usage" onClick={onUsage}>
+          <Gauge size={20} />
+        </button>
         <button className="m-icon" aria-label="Menu" onClick={menu}>
           <MoreVertical size={20} />
         </button>
@@ -542,7 +555,7 @@ function SessionScreen({ id }: { id: SessionId }) {
   const [mode, setMode] = useState<string | null>(null);
   const [said, setSaid] = useState<ChatState>(NO_CHAT);
   const { asked } = said;
-  const [layer, setLayer] = useState<"files" | "text" | "github" | { file: string } | null>(null);
+  const [layer, setLayer] = useState<"files" | "text" | "github" | "usage" | { file: string } | null>(null);
   const project = info ? projectOf(info) : "";
   const onGitHub = isGitHub(useProjectGitHub(project).repo?.web_url);
   const [opening, setOpening] = useState<number | null>(null);
@@ -591,6 +604,7 @@ function SessionScreen({ id }: { id: SessionId }) {
             { label: "Select text", hint: "to copy it", run: () => setLayer("text") },
             { label: "Fit the session to this screen", hint: "the computer gets it back on focus", run: fitToScreen },
           ]),
+      { label: "Usage", run: () => setLayer("usage") },
       { label: "Activity", run: () => useApp.setState({ historyFor: id }) },
       exited
         ? { label: "Close", run: () => closeSession(id) }
@@ -693,6 +707,7 @@ function SessionScreen({ id }: { id: SessionId }) {
           onMention={(mention) => addToDraft(id, mention)}
         />
       )}
+      {layer === "usage" && <UsageSheet onClose={() => setLayer(null)} />}
       {layer === "text" && <SelectText id={id} onClose={() => setLayer(null)} />}
       {layer === "github" && <MobileGitHub project={project} onClose={() => setLayer(null)} />}
       {typeof layer === "object" && layer !== null && (

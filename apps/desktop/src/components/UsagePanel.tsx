@@ -1,10 +1,13 @@
-// Bottom of the sidebar: tokens used by each installed agent, and Claude's plan limits.
+// Tokens used by each installed agent, and Claude's plan limits: at the bottom of the
+// sidebar, and in a sheet on a phone.
 // Which agents appear is set in Settings → Usage.
+import { X } from "lucide-react";
 import { useEffect } from "react";
 import { getSettings, usage } from "../daemon";
 import { every, useNow } from "../format";
 import { AGENT_LABEL, type AgentUsage, type LimitWindow, type TokenCounts } from "../protocol";
 import { useApp } from "../store";
+import { useBackLayer } from "./MobileFiles";
 import "./UsagePanel.css";
 
 const REFRESH_MS = 60_000;
@@ -70,8 +73,34 @@ function useUsageRefresh() {
 
 /** Shown while the sidebar's gauge button is on (the default). */
 export function UsagePanel() {
-  const hidden = useUsageHidden();
   const open = useApp((s) => s.usageOpen);
+  return <Usage shown={open} />;
+}
+
+/** The same on a phone, over what is on screen. */
+export function UsageSheet({ onClose }: { onClose: () => void }) {
+  const close = useBackLayer("usage", onClose);
+  return (
+    <div className="m-sheet-backdrop" onClick={close}>
+      <div className="m-sheet" role="dialog" aria-label="Usage" onClick={(e) => e.stopPropagation()}>
+        <header className="m-sheet-head">
+          <span className="m-title">Usage</span>
+          <span className="m-spacer" />
+          <button className="m-icon" aria-label="Close" onClick={close}>
+            <X size={20} />
+          </button>
+        </header>
+        <div className="m-sheet-body">
+          <Usage shown full />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** `full`: what the sidebar says in tooltips is written out. */
+function Usage({ shown: open, full = false }: { shown: boolean; full?: boolean }) {
+  const hidden = useUsageHidden();
   const agents = useApp((s) => s.usage);
   const error = useApp((s) => s.usageError);
   useUsageRefresh();
@@ -93,17 +122,19 @@ export function UsagePanel() {
     );
   }
   const shown = agents.filter((a) => !hidden.includes(a.agent));
-  if (shown.length === 0) return null;
+  if (shown.length === 0) {
+    return full ? <p className="m-empty">No agent to show. Settings → Usage chooses which ones appear.</p> : null;
+  }
   return (
-    <div className="usage">
+    <div className={`usage${full ? " full" : ""}`}>
       {shown.map((a) => (
-        <AgentBlock key={a.agent} usage={a} />
+        <AgentBlock key={a.agent} usage={a} full={full} />
       ))}
     </div>
   );
 }
 
-function AgentBlock({ usage: u }: { usage: AgentUsage }) {
+function AgentBlock({ usage: u, full }: { usage: AgentUsage; full: boolean }) {
   const now = useNow(30_000);
   const limits = u.limits;
   return (
@@ -117,13 +148,14 @@ function AgentBlock({ usage: u }: { usage: AgentUsage }) {
           <span className="usage-sep">7 d</span>
         </span>
       </div>
-      {limits?.five_hour && <LimitRow label="5 h" w={limits.five_hour} now={now} stale={!limits.live} />}
-      {limits?.seven_day && <LimitRow label="Week" w={limits.seven_day} now={now} stale={!limits.live} />}
+      {limits?.five_hour && <LimitRow label="5 h" w={limits.five_hour} now={now} stale={!limits.live} full={full} />}
+      {limits?.seven_day && <LimitRow label="Week" w={limits.seven_day} now={now} stale={!limits.live} full={full} />}
+      {full && u.note && <span>{u.note}</span>}
     </div>
   );
 }
 
-function LimitRow({ label, w, now, stale }: { label: string; w: LimitWindow; now: number; stale: boolean }) {
+function LimitRow({ label, w, now, stale, full }: { label: string; w: LimitWindow; now: number; stale: boolean; full: boolean }) {
   const pct = Math.round(w.used_percent);
   const level = pct >= 90 ? "high" : pct >= 70 ? "mid" : "low";
   const resets = resetsIn(w.resets_at_ms, now);
@@ -136,7 +168,7 @@ function LimitRow({ label, w, now, stale }: { label: string; w: LimitWindow; now
         <span className={`usage-fill ${level}`} style={{ width: `${Math.max(pct, 1)}%` }} />
       </span>
       <span className="usage-pct">{pct}%</span>
-      <span className="usage-reset">{resets}</span>
+      <span className="usage-reset">{full ? when && `Resets ${when}` : resets}</span>
     </div>
   );
 }
