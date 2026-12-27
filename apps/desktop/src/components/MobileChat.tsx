@@ -1,4 +1,4 @@
-// A claude session as a conversation, on the phone: what you asked, what claude
+// A claude session as a conversation (the phone's, and ChatPane on a computer): what you asked, what claude
 // answered, and the tools it used (opened with a tap). Each turn starts with
 // when you asked and ends with what it took. Read from claude's transcript; the
 // input bar below still types into the session.
@@ -109,7 +109,7 @@ function took(ms: number): string {
 }
 
 /** Follows the conversation: all of it on open, then what claude adds. */
-function useTranscript(id: SessionId) {
+function useTranscript(id: SessionId, shown: boolean) {
   const status = useApp((s) => s.sessions[id]?.status);
   const conversationId = useApp((s) => s.sessions[id]?.agent_session_id ?? null);
   const [items, setItems] = useState<ChatItem[]>([]);
@@ -119,6 +119,7 @@ function useTranscript(id: SessionId) {
   const cursor = useRef<{ conversation: string | null; next: number | null }>({ conversation: null, next: null });
 
   useEffect(() => {
+    if (!shown) return;
     let stopped = false;
     let timer: number | undefined;
     let busy = false;
@@ -168,7 +169,7 @@ function useTranscript(id: SessionId) {
       document.removeEventListener("visibilitychange", onVisible);
     };
     // A status change polls at once (a turn ended, the agent asks something).
-  }, [id, status, conversationId]);
+  }, [id, status, conversationId, shown]);
 
   return { items, earlier, loaded, error };
 }
@@ -179,13 +180,15 @@ interface Props {
   onOpenFile: (path: string) => void;
   /** The questions claude waits an answer to (none: empty). */
   onAsked: (questions: ChatQuestion[]) => void;
+  /** In a tab that is not on screen: false, and nothing is read. */
+  shown?: boolean;
 }
 
 const NONE: ChatQuestion[] = [];
 
-export function MobileChat({ id, onOpenFile, onAsked }: Props) {
+export function MobileChat({ id, onOpenFile, onAsked, shown = true }: Props) {
   const info = useApp((s) => s.sessions[id]);
-  const { items, earlier, loaded, error } = useTranscript(id);
+  const { items, earlier, loaded, error } = useTranscript(id, shown);
   const scroller = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
   const height = useRef(0);

@@ -73,6 +73,8 @@ npm test                              # UI logic tests (split-pane layout), from
 
 Closing the window keeps Pastre in the tray (configurable in Settings); quitting from the tray menu leaves the sessions running in the daemon, and the next launch reattaches to them. Desktop notifications tell you when an agent finishes or waits for you; click one to open the session. The window is drawn with the graphics card; on NVIDIA, WebKit's DMABUF renderer is always off. If Pastre stops while another program fills the card (a local AI model), Settings → Window → Drawing turns the card off: the window is then drawn by the processor. After a crash, Pastre starts once that way on its own and says so; the sessions and what they start still use the card.
 
+**Conversation view**: the button at the top right (or Ctrl+Shift+M) shows a claude session as a conversation instead of its terminal: your messages, claude's answers laid out, the tools it used, its questions with their choices. What you write below goes to the session; Shift+Tab changes claude's mode and Esc interrupts it, as in the terminal, which keeps running underneath (menus such as `/model` show only there). Settings → Sessions chooses which one sessions open as.
+
 ## Remote access (phone, other computers)
 
 Your sessions in a browser on your phone or another computer, through [Tailscale](https://tailscale.com): nothing is exposed to the internet, and only devices you pair get in.

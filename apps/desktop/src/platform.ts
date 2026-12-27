@@ -59,7 +59,7 @@ export function setLayout(layout: "mobile" | "desktop" | null) {
   window.dispatchEvent(new Event(LAYOUT_CHANGED));
 }
 
-/** How the phone shows claude sessions: its terminal, or the conversation. */
+/** How claude sessions open on this device: their terminal, or the conversation. */
 export type PhoneView = "terminal" | "chat";
 const PHONE_VIEW_KEY = "pastre.phoneView";
 

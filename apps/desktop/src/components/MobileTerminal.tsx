@@ -273,3 +273,14 @@ export function promptOn(t: Terminal): Prompt | null {
   for (let y = start; y < buffer.baseY + t.rows; y++) lines.push(buffer.getLine(y)?.translateToString(true) ?? "");
   return readPrompt(lines, buffer.baseY - start);
 }
+
+/** Claude's mode as written under its prompt ("plan mode on"); null in the usual one. */
+export function modeOn(t: Terminal): string | null {
+  const buffer = t.buffer.active;
+  for (let y = buffer.baseY + t.rows - 1; y >= Math.max(buffer.baseY, buffer.baseY + t.rows - 6); y--) {
+    const line = buffer.getLine(y)?.translateToString(true) ?? "";
+    const mode = /^\W*([a-z][a-z ]* on)(?= *(?:$|\(|·))/i.exec(line);
+    if (mode) return mode[1];
+  }
+  return null;
+}

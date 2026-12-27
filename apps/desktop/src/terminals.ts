@@ -4,12 +4,24 @@ import type { SessionId, SessionInfo } from "./protocol";
 /** Live xterm instances by session, for focus and shortcuts. */
 export const terminals = new Map<SessionId, Terminal>();
 
+/** The message bars of the sessions shown as a conversation: they cover their terminal. */
+export const messageBars = new Map<
+  SessionId,
+  { focus: () => void; insert: (text: string) => void; addPictures: (files: File[]) => void }
+>();
+
 export function focusTerminal(id: SessionId | null) {
-  if (id) terminals.get(id)?.focus();
+  if (id) (messageBars.get(id) ?? terminals.get(id))?.focus();
 }
 
 /** Types `text` into a session's prompt, as a paste, and gives it the keyboard. */
 export function pasteInto(id: SessionId, text: string) {
+  const bar = messageBars.get(id);
+  if (bar) {
+    bar.insert(text);
+    bar.focus();
+    return;
+  }
   const t = terminals.get(id);
   if (!t) return;
   t.paste(text);

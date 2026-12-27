@@ -7,6 +7,7 @@ import {
   movePaneToNewTab,
   projectsWithTabs,
   selectProject,
+  toggleChat,
   toggleFiles,
   nextAttention,
   quickLaunch,
@@ -92,6 +93,9 @@ export function Palette() {
       commands.push(
         ...(IS_DESKTOP
           ? [{ id: "folder", label: `Open folder of “${activeInfo.name}”`, hint: "file manager", run: () => revealFolder(activeInfo.cwd) }]
+          : []),
+        ...(activeInfo.agent === "claude"
+          ? [{ id: "chat", label: "Switch between conversation and terminal", hint: "Ctrl+Shift+M", run: () => toggleChat() }]
           : []),
         { id: "activity", label: `Activity of “${activeInfo.name}”`, run: () => useApp.setState({ historyFor: activeInfo.id }) },
         { id: "rename", label: `Rename “${activeInfo.name}”`, hint: "F2", run: () => startRename(activeInfo.id) },

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
-import { Bot, FolderGit2, FolderTree, Home, PanelLeftOpen, Plus, Settings, Sparkles, SquareTerminal, X } from "lucide-react";
+import { Bot, FolderGit2, FolderTree, Home, MessagesSquare, PanelLeftOpen, Plus, Settings, Sparkles, SquareTerminal, X } from "lucide-react";
 import {
   closeGitHub,
   closeTab,
@@ -12,6 +12,7 @@ import {
   portItems,
   startDrag,
   startRename,
+  toggleChat,
   toggleFiles,
   toggleHome,
 } from "../actions";
@@ -19,7 +20,7 @@ import { request } from "../daemon";
 import { baseName } from "../format";
 import { leaves, type Tab as TabModel } from "../layout";
 import type { SessionInfo, SessionStatus } from "../protocol";
-import { activeTab, currentProject, mainView, projectTabs, useApp } from "../store";
+import { activeTab, currentProject, mainView, projectTabs, showsChat, useApp } from "../store";
 import { GitHubMark } from "./GitHubMark";
 
 const AGENT_ICON = { claude: Sparkles, agy: Bot, custom: SquareTerminal } as const;
@@ -37,6 +38,8 @@ export function TabBar() {
   const waiting = useApp((s) => Object.values(s.sessions).filter((x) => x.attention || x.status === "waiting").length);
   const current = view === "terminals" ? shown : undefined;
   const filesOpen = useApp((s) => s.filesOpen);
+  const focused = useApp((s) => (s.active ? s.sessions[s.active] : undefined));
+  const chat = useApp((s) => showsChat(s, focused));
   const backTo = useApp((s) => (s.home && s.active ? s.sessions[s.active]?.name : undefined));
 
   const dragging = useApp((s) => s.dragging);
@@ -118,6 +121,16 @@ export function TabBar() {
         <Plus size={16} />
       </button>
       <span className="tabbar-spacer" />
+      {!home && current && focused?.agent === "claude" && (
+        <button
+          className="tab-icon"
+          title={`Show the ${chat ? "terminal" : "conversation"} (Ctrl+Shift+M)`}
+          aria-label={`Show the ${chat ? "terminal" : "conversation"}`}
+          onClick={() => toggleChat()}
+        >
+          {chat ? <SquareTerminal size={15} /> : <MessagesSquare size={15} />}
+        </button>
+      )}
       {!home && current && (
         <button
           className={`tab-icon${filesOpen ? " on" : ""}`}

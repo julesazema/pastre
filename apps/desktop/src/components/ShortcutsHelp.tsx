@@ -9,6 +9,7 @@ const GROUPS: [string, [string, string][]][] = [
       ["Ctrl+Shift+R", "Open an existing conversation"],
       ["Ctrl+Shift+W", "Close the focused pane"],
       ["F2", "Rename"],
+      ["Ctrl+Shift+M", "Claude's conversation / terminal"],
       ["Ctrl+Shift+J", "Next session that needs you"],
     ],
   ],

@@ -11,7 +11,7 @@ import {
   type SessionId,
   type SessionInfo,
 } from "./protocol";
-import { activeTab, currentProject, projectTabs, useApp, visibleSessions, type DragItem, type MenuItem } from "./store";
+import { activeTab, currentProject, projectTabs, useApp, visibleSessions, type DragItem, type MenuItem, showsChat } from "./store";
 import { tabProject } from "./sessionText";
 
 const LAST_PROFILE_KEY = "pastre.lastProfile";
@@ -560,4 +560,13 @@ export function revealFolder(path?: string) {
   const target = path ?? (s.active ? s.sessions[s.active]?.cwd : undefined);
   if (!target) return;
   openFolder(target).catch((e) => showToast(String(e).replace(/^Error: /, "")));
+}
+
+/** Switches a claude session (by default the focused one) between its conversation and its terminal. */
+export function toggleChat(id = useApp.getState().active) {
+  const s = useApp.getState();
+  const info = id ? s.sessions[id] : undefined;
+  if (!info) return;
+  if (info.agent !== "claude") return showToast("Only Claude sessions have a conversation view");
+  useApp.setState({ chatViews: { ...s.chatViews, [info.id]: !showsChat(s, info) } });
 }

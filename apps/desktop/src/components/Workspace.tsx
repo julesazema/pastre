@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
-import { FolderOpen, ListTree, Maximize2, Minimize2, X } from "lucide-react";
+import { FolderOpen, ListTree, Maximize2, MessagesSquare, Minimize2, SquareTerminal, X } from "lucide-react";
 import {
   canDropOnPane,
   closeSession,
@@ -11,6 +11,7 @@ import {
   sideAt,
   startDrag,
   startRename,
+  toggleChat,
   toggleZoom,
 } from "../actions";
 import { useNow } from "../format";
@@ -18,7 +19,8 @@ import { stateLine } from "../sessionText";
 import { dividers, leaves, rects, setRatio, type Divider, type Rect, type Side, type Tab } from "../layout";
 import type { SessionInfo } from "../protocol";
 import { IS_DESKTOP } from "../platform";
-import { activeTab, useApp } from "../store";
+import { activeTab, showsChat, useApp } from "../store";
+import { ChatPane } from "./ChatPane";
 import { ExitedBanner } from "./Placeholders";
 import { StatusDot } from "./StatusDot";
 import { RenameInput } from "./TabBar";
@@ -113,6 +115,7 @@ function Pane({
 }) {
   const renaming = useApp((s) => s.renaming?.id === info.id && s.renaming.in === "tabs");
   const dragging = useApp((s) => s.dragging);
+  const chat = useApp((s) => showsChat(s, info));
   // Where a dragged tab or pane would go, while it hovers this pane.
   const [drop, setDrop] = useState<Side | null>(null);
   useEffect(() => {
@@ -161,6 +164,15 @@ function Pane({
           {IS_DESKTOP && (
             <button className="pane-button" title="Open folder in file manager" onClick={() => revealFolder(info.cwd)}>
               <FolderOpen size={13} />
+            </button>
+          )}
+          {info.agent === "claude" && (
+            <button
+              className="pane-button"
+              title={`Show the ${chat ? "terminal" : "conversation"} (Ctrl+Shift+M)`}
+              onClick={() => toggleChat(info.id)}
+            >
+              {chat ? <SquareTerminal size={13} /> : <MessagesSquare size={13} />}
             </button>
           )}
           <button className="pane-button" title="Activity" onClick={() => useApp.setState({ historyFor: info.id })}>
@@ -220,7 +232,8 @@ function Pane({
           pasteInto(info.id, mentionFor(info, path));
         }}
       >
-        <TerminalPane id={info.id} visible={visible} />
+        <TerminalPane id={info.id} visible={visible} covered={chat} />
+        {chat && <ChatPane info={info} visible={visible} />}
         {info.status === "exited" && <ExitedBanner info={info} />}
         {drop && <div className={`pane-drop ${drop}`} />}
       </div>

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type CSSProperties } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
@@ -8,7 +8,7 @@ import { IS_DESKTOP } from "../platform";
 import { rendering, renderingNow, request, sendInput, setOutputSink } from "../daemon";
 import type { SessionId } from "../protocol";
 import { useApp } from "../store";
-import { terminals } from "../terminals";
+import { focusTerminal, terminals } from "../terminals";
 import { themeById } from "../themes";
 import { pastedPictures, sendPictures } from "../web/sendPictures";
 
@@ -63,9 +63,11 @@ function onTheCard(t: Terminal): () => void {
 interface Props {
   id: SessionId;
   visible: boolean;
+  /** Under the conversation view: keeps running, at its size, unseen. */
+  covered?: boolean;
 }
 
-export function TerminalPane({ id, visible }: Props) {
+export function TerminalPane({ id, visible, covered = false }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const term = useRef<Terminal | null>(null);
   const fit = useRef<FitAddon | null>(null);
@@ -257,7 +259,7 @@ export function TerminalPane({ id, visible }: Props) {
     // Make sure the PTY matches this view even if another client resized it.
     request({ method: "resize", params: { session: id, cols: t.cols, rows: t.rows } }).catch(() => {});
     // Several panes become visible together: only the focused one takes the keyboard.
-    if (useApp.getState().active === id) t.focus();
+    if (useApp.getState().active === id) focusTerminal(id);
     return () => {
       observer.disconnect();
       window.removeEventListener("focus", reclaim);
@@ -265,5 +267,6 @@ export function TerminalPane({ id, visible }: Props) {
     };
   }, [id, visible]);
 
-  return <div className="terminal-host" ref={host} style={{ display: visible ? "block" : "none" }} />;
+  const style: CSSProperties = { display: visible ? "block" : "none", visibility: covered ? "hidden" : undefined };
+  return <div className="terminal-host" ref={host} style={style} />;
 }

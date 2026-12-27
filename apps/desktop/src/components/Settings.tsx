@@ -35,24 +35,25 @@ const ALL_SECTIONS = [
 type SectionId = (typeof ALL_SECTIONS)[number]["id"];
 /** Over remote access, only what applies there: the rest is about the desktop app. */
 const REMOTE_SECTIONS: SectionId[] = SHELL
-  ? ["appearance", "notifications", "files", "window", "usage", "updates"]
+  ? ["appearance", "phone", "notifications", "files", "window", "usage", "updates"]
   : ["appearance", "phone", "files", "usage", "updates"];
-const SECTIONS = ALL_SECTIONS.filter((x) => (IS_DESKTOP ? x.id !== "phone" : REMOTE_SECTIONS.includes(x.id)));
+const SECTIONS = ALL_SECTIONS.filter((x) => IS_DESKTOP || REMOTE_SECTIONS.includes(x.id));
 
 // Reopening Settings shows the section last looked at.
 let lastSection: SectionId = "appearance";
 
-/** On this device (a phone or a browser): Claude sessions as a terminal or a conversation. */
+/** On this device: Claude sessions as a terminal or a conversation. */
 function PhoneViewPicker() {
   const [view, setView] = useState<PhoneView>(phoneView);
   const choose = (v: PhoneView) => {
     setPhoneView(v);
+    useApp.setState({ openAs: v });
     setView(v);
   };
   return (
     <Group
       title="Claude sessions open as"
-      note="On this device only. A session's header switches between the two at any time; other agents always show their terminal."
+      note="On this device only. The button above a session switches between the two at any time; other agents always show their terminal."
     >
       <div className="settings-item stacked">
         <div className="segmented" role="radiogroup" aria-label="Claude sessions open as">
@@ -71,8 +72,8 @@ function PhoneViewPicker() {
           label={view === "chat" ? "Conversation" : "Terminal"}
           hint={
             view === "chat"
-              ? "Your messages and Claude's answers, easy to read on a small screen; the tools it used open with a tap."
-              : "The session's own screen, exactly as on the computer."
+              ? "Your messages and Claude's answers, laid out for reading; click a tool it used to see what it did."
+              : "The session's own screen, with everything Claude Code shows."
           }
         />
       </div>

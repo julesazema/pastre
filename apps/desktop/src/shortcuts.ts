@@ -16,6 +16,7 @@ import {
   goToTab,
   nextAttention,
   splitPane,
+  toggleChat,
   toggleFiles,
   toggleHome,
   toggleZoom,
@@ -66,6 +67,9 @@ function handle(e: KeyboardEvent): boolean {
         return toggleZoom();
       case "b":
         useApp.setState({ sidebarOpen: !s.sidebarOpen });
+        return true;
+      case "m":
+        toggleChat();
         return true;
       case "h":
         toggleHome();

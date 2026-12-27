@@ -4,7 +4,7 @@
 import { uploadPicture } from "../daemon";
 import type { SessionId } from "../protocol";
 import { useApp } from "../store";
-import { pasteInto } from "../terminals";
+import { messageBars, pasteInto } from "../terminals";
 import { pictureReference, preparePicture } from "./pictures";
 
 /** The pictures of a paste, when it is not text (an office app puts both: the text wins). */
@@ -14,6 +14,8 @@ export function pastedPictures(data: DataTransfer | null): File[] {
 }
 
 export async function sendPictures(id: SessionId, files: File[]) {
+  const bar = messageBars.get(id);
+  if (bar) return bar.addPictures(files);
   const toast = (text: string) => useApp.setState({ toast: text });
   const pictures = files.filter((f) => f.type.startsWith("image/"));
   if (pictures.length < files.length) toast("Only pictures can be sent to the computer");

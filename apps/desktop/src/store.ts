@@ -1,3 +1,4 @@
+import { phoneView, type PhoneView } from "./platform";
 import { applyTheme, themeById } from "./themes";
 import { create } from "zustand";
 import { listProfiles, listSessions, request, setVisibleSessions, updates } from "./daemon";
@@ -130,6 +131,10 @@ export interface AppState {
   renaming: Renaming | null;
   /** On the phone, what is written in each session's message bar and not sent yet. */
   drafts: Record<SessionId, string>;
+  /** Claude sessions switched to the conversation (true) or the terminal, unlike `openAs`. */
+  chatViews: Record<SessionId, boolean>;
+  /** What claude sessions open as, on this device (Settings). */
+  openAs: PhoneView;
   contextMenu: ContextMenuRequest | null;
   dragging: DragItem | null;
   confirm: ConfirmRequest | null;
@@ -196,6 +201,21 @@ function loadLayout(): { tabs: Tab[]; active: SessionId | null } {
   } catch {
     return { tabs: [], active: null };
   }
+}
+
+const CHAT_VIEWS_KEY = "pastre.chatViews";
+
+function loadChatViews(): Record<SessionId, boolean> {
+  try {
+    return JSON.parse(localStorage.getItem(CHAT_VIEWS_KEY) ?? "{}") ?? {};
+  } catch {
+    return {};
+  }
+}
+
+/** The session shows its conversation rather than its terminal (on a computer). */
+export function showsChat(s: Pick<AppState, "chatViews" | "openAs">, info: SessionInfo | undefined): boolean {
+  return info?.agent === "claude" && (s.chatViews[info.id] ?? s.openAs === "chat");
 }
 
 /** A dialog or inline editor has the keyboard. */
@@ -303,6 +323,8 @@ export const useApp = create<AppState>((set, get) => ({
   theme: themeById(localStorage.getItem(THEME_KEY)).id,
   renaming: null,
   drafts: {},
+  chatViews: loadChatViews(),
+  openAs: phoneView(),
   contextMenu: null,
   dragging: null,
   confirm: null,
@@ -335,6 +357,11 @@ export const useApp = create<AppState>((set, get) => ({
         break;
       case "session_updated": {
         const info = e.session;
+        const before = info.restarted_from;
+        const { chatViews, sessions } = get();
+        if (before && !sessions[info.id] && before in chatViews) {
+          set({ chatViews: { ...chatViews, [info.id]: chatViews[before] } });
+        }
         set((s) => {
           if (findTab(s.tabs, info.id)) return { sessions: { ...s.sessions, [info.id]: info } };
           // A restart (from any client): in the old session's place.
@@ -366,6 +393,8 @@ export const useApp = create<AppState>((set, get) => ({
         const nextTabs = removeSession(tabs, e.id);
         const rest = { ...sessions };
         delete rest[e.id];
+        const chatViews = { ...get().chatViews };
+        delete chatViews[e.id];
         let nextActive = active;
         if (active === e.id) {
           // Next pane of the same tab, else the project's tab now at the same place;
@@ -376,6 +405,7 @@ export const useApp = create<AppState>((set, get) => ({
         }
         set({
           sessions: rest,
+          chatViews,
           tabs: nextTabs,
           closing: closing.filter((id) => id !== e.id),
           active: nextActive,
@@ -441,6 +471,7 @@ useApp.subscribe((s, prev) => {
   if (s.projectOrder !== prev.projectOrder) {
     localStorage.setItem(PROJECT_ORDER_KEY, JSON.stringify(s.projectOrder));
   }
+  if (s.chatViews !== prev.chatViews) localStorage.setItem(CHAT_VIEWS_KEY, JSON.stringify(s.chatViews));
   if (s.usageOpen !== prev.usageOpen) localStorage.setItem(USAGE_OPEN_KEY, s.usageOpen ? "1" : "0");
   if (s.filesOpen !== prev.filesOpen) localStorage.setItem(FILES_KEY, s.filesOpen ? "1" : "0");
   if (s.githubTabs !== prev.githubTabs) localStorage.setItem(GITHUB_TABS_KEY, JSON.stringify(s.githubTabs));
