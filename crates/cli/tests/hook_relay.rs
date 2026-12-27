@@ -19,7 +19,10 @@ fn run_hook(socket: &std::path::Path, session: Option<&str>, event: &str, stdin:
         cmd.env("PASTRE_SESSION_ID", id);
     }
     let mut child = cmd.spawn().unwrap();
-    child.stdin.take().unwrap().write_all(stdin.as_bytes()).unwrap();
+    // With nothing to relay, the hook may be gone before it is written to.
+    if let Err(e) = child.stdin.take().unwrap().write_all(stdin.as_bytes()) {
+        assert_eq!(e.kind(), std::io::ErrorKind::BrokenPipe, "{e}");
+    }
     child.wait_with_output().unwrap()
 }
 
